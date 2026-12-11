@@ -3752,6 +3752,16 @@ async def admin_panel_ui(request: Request, auth: bool = Depends(verify_admin)):
                             <div><b style="font-size:14px;">ডাইরেক্ট-লিঙ্ক গেট চালু</b><div class="sub">উপরের নরমাল/অ্যাডাল্ট পুলের লিঙ্ক — ১০ সেকেন্ড away-গেট</div></div>
                             <label class="switch"><input type="checkbox" id="directGateToggle" onchange="saveDirectGateToggle(this.checked)"><span class="slider"></span></label>
                         </div>
+                        <!-- 🌐 মালিকের ইমপ্রেশন-প্রশ্ন: অ্যাড-লিঙ্ক ভেতরে (মিনি-ব্রাউজার) না বাইরে (Chrome) খুলবে?
+                             Monetag অফিসিয়ালি Telegram Mini App-ট্র্যাফিক কাউন্ট করে; তবু প্যানেল-ডেটা তুলনা করার
+                             সুবিধার জন্য টগল — ডিফল্ট ভেতরে (ইউজার অ্যাপেই থাকে, গেট-কমপ্লিশন বেশি) -->
+                        <div class="row" style="margin-top:12px; align-items:center;">
+                            <div style="flex:1;"><b style="font-size:14px;">🌐 অ্যাড-লিঙ্ক কোথায় খুলবে?</b><div class="sub">ভেতরে = মিনি-অ্যাপের মিনি-ব্রাউজারে (ইউজার অ্যাপেই থাকে); বাইরে = Chrome/ডিফল্ট ব্রাউজারে — কাউন্টডাউন দুই মোডেই ওভারলেতেই চলে, অটো-ভেরিফাই অক্ষত</div></div>
+                            <select id="adOpenModeSel" onchange="saveOpenMode(this.value)" style="align-self:center; background:#1E2742; color:#E6EBF5; border:1px solid #2A3555; border-radius:10px; padding:9px 12px; font-size:13px; min-width:150px;">
+                                <option value="inapp">ভেতরে (মিনি-ব্রাউজার)</option>
+                                <option value="external">বাইরে (Chrome)</option>
+                            </select>
+                        </div>
                         <h3 style="margin-top:18px;"><i class="fa-solid fa-coins" style="color:#FBBF24"></i> আনলক-কয়েন সেটিং (মালিকের কন্ট্রোল)</h3>
                         <div class="row" style="margin-top:10px; flex-wrap:wrap; gap:10px;">
                             <div style="flex:1; min-width:150px;"><label style="font-size:12px; color:var(--mut);">🪙 প্রতি-কোয়ালিটি কয়েন (ডিফল্ট ১০)</label><input type="number" id="coinPerQualityInp" min="1" max="500" style="width:100%;"></div>
@@ -4367,6 +4377,8 @@ async def admin_panel_ui(request: Request, auth: bool = Depends(verify_admin)):
             async function fetchMonetag() { try {
                 const res = await fetch('/api/admin/monetag'); const d = await res.json(); if (!d.ok) return;
                 const el = document.getElementById('monetagPool');
+                const _sel = document.getElementById('adOpenModeSel');  /* 🌐 অ্যাড-লিঙ্ক খোলার-জায়গা টগল */
+                if (_sel) _sel.value = (d.open_mode === 'external') ? 'external' : 'inapp';
                 if (!(d.entries || []).length) { el.innerHTML = '<div class="empty">পুল খালি — উপরে কোড/লিঙ্ক যোগ করুন (রোটেশনে ঘুরবে)</div>'; return; }
                 el.innerHTML = d.entries.map(function(e) {
                     const v = e.value || '';
@@ -4386,6 +4398,10 @@ async def admin_panel_ui(request: Request, auth: bool = Depends(verify_admin)):
             function saveDirectGateToggle(on) {
                 fetch('/api/admin/config', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({direct_ads_enabled: on}) })
                     .then(r => r.json()).then(d => showToast(d.ok ? (on ? '🔗 ডাইরেক্ট-লিঙ্ক গেট চালু' : '🚫 ডাইরেক্ট-লিঙ্ক গেট বন্ধ') : '❌ ব্যর্থ', d.ok)); }
+            /* 🌐 অ্যাড-লিঙ্ক খোলার-জায়গা (মালিকের ইমপ্রেশন-টগল): ভেতরে=মিনি-ব্রাউজার / বাইরে=Chrome —
+               Monetag Telegram-ট্র্যাফিক কাউন্ট করে, তবু মালিক প্যানেল-ডেটা দেখে বদলাতে পারবেন */
+            function saveOpenMode(v) { monetagPost({action: 'set_open_mode', value: v},
+                v === 'external' ? '🌐 অ্যাড-লিঙ্ক এখন বাইরের ব্রাউজারে (Chrome) খুলবে' : '🧭 অ্যাড-লিঙ্ক এখন মিনি-ব্রাউজারে খুলবে'); }
             async function saveCoinCfg() {
                 const body = { coin_per_quality: parseInt(document.getElementById('coinPerQualityInp').value || '0', 10) || null,
                                adcoin_reward: parseInt(document.getElementById('adcoinRewardInp').value || '0', 10) || null,
@@ -7842,6 +7858,9 @@ async def web_ui(request: Request):
                     const d = await res.json();
                     if (d && d.ok) {
                         monetagState.enabled = !!d.enabled; monetagState.codes = d.codes || []; monetagState.links = d.links || [];
+                        /* 🌐 মালিকের ইমপ্রেশন-টগল: external = অ্যাড-লিঙ্ক Chrome/ডিফল্ট ব্রাউজারে খুলবে;
+                           কাউন্টডাউন/অটো-ভেরিফাই তবু ওভারলেতেই চলে — গেট পাস নিশ্চিত */
+                        monetagState.open_mode = (d.open_mode === 'external') ? 'external' : 'inapp';
                         monetagState.codes.forEach(function(c) { injectMonetagTag(c.tag); });  // SDK ট্যাগ একবারই ইনজেক্ট → show_<zone>() গ্লোবাল হয়
                     }
                 } catch(e) {}
@@ -7977,7 +7996,15 @@ async def web_ui(request: Request):
                 inappAdSt.active = true; inappAdSt.mode = mode || 'generic'; inappAdSt.link = String(link || '');
                 inappAdSt.wait = Math.max(1, parseInt(waitSec) || 10); inappAdSt.t0 = Date.now();
                 inappAdSt.done = false; inappAdSt.cb = cb || null;
-                try { document.getElementById('inappAdFrame').src = link; } catch(e) {}
+                if (monetagState.open_mode === 'external') {
+                    /* 🌐 মালিকের ইমপ্রেশন-টগল ("বাইরে (Chrome)") — অ্যাড-লিঙ্ক ডিফল্ট ব্রাউজারে খুলে যায়
+                       (নেটওয়ার্কের কুকি-ভেরিফিকেশন সবচেয়ে ভালো পায়); কাউন্টডাউন-ওভারলে ও অটো-ভেরিফাই
+                       তবু এখানেই চলতে থাকে — গেট-পাস ও ফাইল-ডেলিভারি নিশ্চিত */
+                    try { document.getElementById('inappAdFrame').src = 'about:blank'; } catch(e) {}
+                    try { tg.openLink(link); } catch(e) { try { window.open(link, '_blank'); } catch(e2) {} }
+                } else {
+                    try { document.getElementById('inappAdFrame').src = link; } catch(e) {}
+                }
                 document.getElementById('adGateModal').style.display = 'none';
                 document.getElementById('inappAdBrowser').style.display = 'flex';
                 inappAdUI_(inappAdSt.wait * 1000);
@@ -8003,11 +8030,13 @@ async def web_ui(request: Request):
                     const btn = document.getElementById('inappAdCloseBtn');
                     const bar = document.getElementById('inappAdProgBar');
                     if (inappAdSt.done) {
-                        chip.innerHTML = '✅ সময় শেষ — বন্ধ করুন';
+                        chip.innerHTML = '✅ Close';
                         chip.className = 'done'; btn.className = 'done'; bar.style.width = '0%';
                     } else {
+                        /* 🆕 মালিকের নির্দেশ (রেফারেন্স-স্ক্রিনশট): কাউন্টডাউন-লেখাটা ইংলিশে —
+                           "Close in Xs" (আগে Close in, পরে সেকেন্ড) — ইউনিক সুন্দর দেখায় */
                         const s = Math.max(0, Math.ceil(remainMs / 1000));
-                        chip.innerHTML = '⏳ ' + bnNum(s) + ' সে-তে বন্ধ';
+                        chip.innerHTML = 'Close in ' + s + 's';
                         chip.className = ''; btn.className = '';
                         bar.style.width = Math.max(0, Math.min(100, (remainMs / (inappAdSt.wait * 1000)) * 100)) + '%';
                     }
@@ -10203,22 +10232,45 @@ async def watch_wait_get() -> int:
     except Exception: ww = 5
     return ww
 
-async def pick_link_for_user(uid: int, adult: bool):
-    """🎲 সার্ভার-সাইড র‍্যান্ডম লিংক পিক — অ্যাপের directLinkNow-এর মতো: পুল থেকে র‍্যান্ডম,
-    কিন্তু এই ইউজারের সর্বশেষ সার্ভ করা লিংকটা পরপর দুইবার যাবে না। রিটার্ন: (লিংক, পুল-সাইজ)"""
-    key = "adult_direct_links" if adult else "direct_links"
-    cfg = await db.settings.find_one({"id": key})
-    links = (cfg or {}).get("links", []) or []
+async def pick_link_for_user(uid: int, adult: bool, pool_key: str = ""):
+    """🎲 মালিকের নতুন রোটেশন-নিয়ম (রিপোর্ট: "একটাই অ্যাড বারবার আসতেছে"):
+    **প্রতি-ইউজার ফুল-সাইকেল রোটেশন** — সাইকেলে একবার দেখা অ্যাড আবার আসবে না; পুলের সব
+    অ্যাড দেখা শেষ হলে নতুন সাইকেল শুরু (সাইকেল-সীমায় শেষ লিঙ্কটা বাদে — পরপর দুইবার না যায়)।
+    • র‍্যান্ডম অর্ডার: বাকি-থাকা লিঙ্কগুলো থেকে র‍্যান্ডম পিক — ঘুরতেই থাকে
+    • হিস্ট্রি users-ডকে পারসিস্টেন্ট (ad_seen.<pool>) — বট রিস্টার্ট হলেও সাইকেল অক্ষত
+    • pool_key: "" = নরমাল/অ্যাডাল্ট ডাইরেক্ট-লিঙ্ক পুল, "monetag" = মনিটেক লিঙ্ক-পুল
+    রিটার্ন: (লিঙ্ক, পুল-সাইজ)"""
+    if pool_key == "monetag":
+        # 🆕 মনিটেক লিঙ্ক-পুলও এখন একই রোটেশন-সিস্টেমে (আগে খাঁটি random.choice — একই অ্যাড বারবার)
+        cfg = await monetag_get_cfg()
+        links = [str(e.get("value")) for e in (cfg.get("entries") or [])
+                 if e.get("type") == "link" and str(e.get("value") or "").startswith(("http://", "https://"))]
+        hist_key = "monetag"
+    else:
+        skey = "adult_direct_links" if adult else "direct_links"
+        cfg = await db.settings.find_one({"id": skey})
+        links = (cfg or {}).get("links", []) or []
+        hist_key = "adult" if adult else "normal"
     if not links: return None, 0
-    last = None
+    seen = []
     try:
-        prev = await db.ad_gates.find_one({"uid": uid, "adult": adult, "link": {"$exists": True}},
-                                          sort=[("started_at", -1)])
-        if prev: last = prev.get("link")
+        u = await db.users.find_one({"user_id": uid}, {"ad_seen": 1})
+        seen = [s for s in ((u or {}).get("ad_seen") or {}).get(hist_key) or [] if s in links]
     except Exception:
-        pass
-    pool = [u for u in links if u != last] or list(links)
-    return random.choice(pool), len(links)
+        seen = []
+    last_served = seen[-1] if seen else None
+    remaining = [x for x in links if x not in seen]
+    if not remaining:
+        # 🔄 সাইকেল শেষ — পুলের সব অ্যাড দেখা হয়ে গেছে → নতুন সাইকেল;
+        # শেষ দেখা লিঙ্কটা প্রথম পিক থেকে বাদ (পরপর দুইবার একই অ্যাড না আসার নিয়ম)
+        seen = []
+        remaining = [x for x in links if x != last_served] or list(links)
+    link = random.choice(remaining)
+    try:
+        await db.users.update_one({"user_id": uid}, {"$set": {f"ad_seen.{hist_key}": (seen + [link])}})
+    except Exception:
+        pass  # হিস্ট্রি-রাইট ফেল হলেও গেট চলবে (আগের মতো র‍্যান্ডম আচরণ)
+    return link, len(links)
 
 async def _gate_uid_guard(init_data: str):
     """🪪 initData যাচাই — আসল টেলিগ্রাম ইউজার আইডি বের করে দেয়; ভুয়া হলে 0"""
@@ -10261,12 +10313,10 @@ async def ad_gate_start(d: GateStartModel):
             # দুই পুলের লিঙ্কই ঘুরিয়ে ঘুরিয়ে যাবে; monetag-লিঙ্ক না থাকলে পিকার নিজেই নরমালে ফলব্যাক করে
             _eff_pool = "monetag" if random.random() < 0.5 else "normal"
         if _eff_pool == "monetag" and not d.adult:
-            mt_cfg = await monetag_get_cfg()
-            _mt_links = [str(e.get("value")) for e in (mt_cfg.get("entries") or [])
-                         if e.get("type") == "link" and str(e.get("value") or "").startswith(("http://", "https://"))]
-            if _mt_links:
-                link, pool_size = random.choice(_mt_links), len(_mt_links)
-            else:
+            # 🆕 মনিটেক লিঙ্ক-পুলও প্রতি-ইউজার ফুল-সাইকেল রোটেশনে (আগে খাঁটি random.choice);
+            # মনিটেক পুল খালি হলে নরমাল পুলে ফলব্যাক (আগের মতোই)
+            link, pool_size = await pick_link_for_user(uid, d.adult, pool_key="monetag")
+            if not link:
                 link, pool_size = await pick_link_for_user(uid, d.adult)
         else:
             link, pool_size = await pick_link_for_user(uid, d.adult)
@@ -11290,7 +11340,8 @@ async def web_monetag_ads(d: dict = Body(...)):
                 v = str(e.get("value") or "").strip()
                 if v.startswith(("http://", "https://")): links.append(v)
         return {"ok": True, "enabled": bool(cfg.get("enabled")), "codes": codes, "links": links,
-                "direct_enabled": bool(await get_setting("direct_ads_enabled", True))}
+                "direct_enabled": bool(await get_setting("direct_ads_enabled", True)),
+                "open_mode": str(await get_setting("ad_link_open_mode", "inapp"))}
     except Exception as e:
         print(f"monetag ads error: {e}"); return {"ok": False}
 
@@ -11371,9 +11422,9 @@ class MonetagModel(BaseModel):
 
 @app.get("/api/admin/monetag")
 async def admin_monetag_get(auth: bool = Depends(verify_admin)):
-    """📺 অ্যাডমিন: মনিটেক কনফিগ (সুইচ + সব এন্ট্রি)"""
+    """📺 অ্যাডমিন: মনিটেক কনফিগ (সুইচ + সব এন্ট্রি + অ্যাড-লিঙ্ক খোলার-জায়গা)"""
     cfg = await monetag_get_cfg()
-    return {"ok": True, **cfg}
+    return {"ok": True, **cfg, "open_mode": str(await get_setting("ad_link_open_mode", "inapp"))}
 
 @app.post("/api/admin/monetag")
 async def admin_monetag(d: MonetagModel, auth: bool = Depends(verify_admin)):
@@ -11391,9 +11442,15 @@ async def admin_monetag(d: MonetagModel, auth: bool = Depends(verify_admin)):
             await db.settings.update_one({"id": "monetag_ads"}, {"$addToSet": {"entries": {"type": "link", "value": v, "added_at": datetime.datetime.utcnow()}}}, upsert=True)
         elif d.action == "del":
             await db.settings.update_one({"id": "monetag_ads"}, {"$pull": {"entries": {"value": d.value}}}, upsert=True)
+        elif d.action == "set_open_mode":
+            # 🌐 মালিকের ইমপ্রেশন-টগল: "inapp" = মিনি-অ্যাপের মিনি-ব্রাউজারে (ডিফল্ট),
+            # "external" = Chrome/ডিফল্ট ব্রাউজারে — কাউন্টডাউন/অটো-ভেরিফাই দুই মোডেই ওভারলেতেই চলে
+            v = (d.value or "").strip()
+            if v not in ("inapp", "external"): return {"ok": False, "msg": "bad_mode"}
+            await db.settings.update_one({"id": "ad_link_open_mode"}, {"$set": {"value": v}}, upsert=True)
         else: return {"ok": False, "msg": "bad_action"}
         cfg = await monetag_get_cfg()
-        return {"ok": True, **cfg}
+        return {"ok": True, **cfg, "open_mode": str(await get_setting("ad_link_open_mode", "inapp"))}
     except Exception as e:
         return {"ok": False, "msg": str(e)}
 
