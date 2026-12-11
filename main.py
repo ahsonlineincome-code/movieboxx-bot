@@ -3754,16 +3754,12 @@ async def admin_panel_ui(request: Request, auth: bool = Depends(verify_admin)):
                             <div><b style="font-size:14px;">ডাইরেক্ট-লিঙ্ক গেট চালু</b><div class="sub">উপরের নরমাল/অ্যাডাল্ট পুলের লিঙ্ক — ১০ সেকেন্ড away-গেট</div></div>
                             <label class="switch"><input type="checkbox" id="directGateToggle" onchange="saveDirectGateToggle(this.checked)"><span class="slider"></span></label>
                         </div>
-                        <!-- 🌐 মালিকের ইমপ্রেশন-প্রশ্ন: অ্যাড-লিঙ্ক ভেতরে (মিনি-ব্রাউজার) না বাইরে (Chrome) খুলবে?
-                             Monetag অফিসিয়ালি Telegram Mini App-ট্র্যাফিক কাউন্ট করে; তবু প্যানেল-ডেটা তুলনা করার
-                             সুবিধার জন্য টগল — ডিফল্ট ভেতরে (ইউজার অ্যাপেই থাকে, গেট-কমপ্লিশন বেশি) -->
+                        <!-- 🌐 ২৬শ রাউন্ড (মালিকের হুকুম): ড্রপডাউন বাদ — সোজা ON/OFF সুইচ।
+                             ON (ডিফল্ট) = মিনি-ব্রাউজার সিস্টেম চালু (ডিভাইস-স্মার্ট: Android-এ অ্যাপের ভিতরে,
+                             iPhone/Mac/পিসিতে সিস্টেম-ব্রাউজারে); OFF = সরাসরি ডিফল্ট ব্রাউজারে (আগের সিস্টেম) -->
                         <div class="row" style="margin-top:12px; align-items:center;">
-                            <div style="flex:1;"><b style="font-size:14px;">🌐 অ্যাড-লিঙ্ক কোথায় খুলবে?</b><div class="sub">অটো (ডিফল্ট) = ডিভাইস বুঝে নেবে — Android মোবাইলে মিনি-ব্রাউজারে, iPhone/Mac/পিসি-ল্যাপটপে সিস্টেম-ব্রাউজারে (ওখানে অ্যাড প্রপারলি চলে); ভেতরে = সবসময় মিনি-ব্রাউজারে; বাইরে = সবসময় Chrome/ডিফল্ট ব্রাউজারে — কাউন্টডাউন-ওভারলে + অটো-ভেরিফাই তিন মোডেই অক্ষত</div></div>
-                            <select id="adOpenModeSel" onchange="saveOpenMode(this.value)" style="align-self:center; background:#1E2742; color:#E6EBF5; border:1px solid #2A3555; border-radius:10px; padding:9px 12px; font-size:13px; min-width:150px;">
-                                <option value="auto">অটো — ডিভাইস বুঝে (ডিফল্ট)</option>
-                                <option value="inapp">ভেতরে (মিনি-ব্রাউজার)</option>
-                                <option value="external">বাইরে (Chrome)</option>
-                            </select>
+                            <div style="flex:1;"><b style="font-size:14px;">🧩 মিনি-ব্রাউজার সিস্টেম (অ্যাপের ভিতরে অ্যাড)</b><div class="sub">সুইচ ON (ডিফল্ট) = অ্যাড অ্যাপের ভিতরের মিনি-ব্রাউজারে খুলবে — ডিভাইস বুঝে নেবে (Android মোবাইলে ভেতরে, iPhone/Mac/পিসি-ল্যাপটপে সিস্টেম-ব্রাউজারে); সুইচ OFF = সব অ্যাড সরাসরি ডিফল্ট ব্রাউজারে (আগের সিস্টেম)। 🔴 ১৮+ অ্যাড সবসময় ডিফল্ট ব্রাউজারেই খুলবে (ওরা ফ্রেমে রেন্ডার করে না — ইনকাম নিশ্চিত রাখতে)। কাউন্টডাউন-ওভারলে + অটো-ভেরিফাই সব অবস্থায় অক্ষত</div></div>
+                            <label class="switch" style="align-self:center;"><input type="checkbox" id="adBrowserSw" checked onchange="saveBrowserSw(this.checked)"><span class="slider"></span></label>
                         </div>
                         <h3 style="margin-top:18px;"><i class="fa-solid fa-coins" style="color:#FBBF24"></i> আনলক-কয়েন সেটিং (মালিকের কন্ট্রোল)</h3>
                         <div class="row" style="margin-top:10px; flex-wrap:wrap; gap:10px;">
@@ -4380,8 +4376,8 @@ async def admin_panel_ui(request: Request, auth: bool = Depends(verify_admin)):
             async function fetchMonetag() { try {
                 const res = await fetch('/api/admin/monetag'); const d = await res.json(); if (!d.ok) return;
                 const el = document.getElementById('monetagPool');
-                const _sel = document.getElementById('adOpenModeSel');  /* 🌐 অ্যাড-লিঙ্ক খোলার-জায়গা টগল */
-                if (_sel) _sel.value = (d.open_mode === 'external' || d.open_mode === 'inapp') ? d.open_mode : 'auto';
+                const _sw = document.getElementById('adBrowserSw');  /* 🧩 ২৬শ রাউন্ড: মিনি-ব্রাউজার ON/OFF সুইচ */
+                if (_sw) _sw.checked = (d.open_mode !== 'external');  /* OFF = external (আগের সিস্টেম), ON = মিনি-ব্রাউজার (auto/inapp) */
                 /* 🩺 ডায়াগনস্টিক (গত ২৪ ঘণ্টা): মনিটেক-অ্যাড কেন আসছে না — এখন প্যানেলেই দৃশ্যমান */
                 const _diag = d.diag || {};
                 const _diagKeys = Object.keys(_diag);
@@ -4415,10 +4411,12 @@ async def admin_panel_ui(request: Request, auth: bool = Depends(verify_admin)):
             function saveDirectGateToggle(on) {
                 fetch('/api/admin/config', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({direct_ads_enabled: on}) })
                     .then(r => r.json()).then(d => showToast(d.ok ? (on ? '🔗 ডাইরেক্ট-লিঙ্ক গেট চালু' : '🚫 ডাইরেক্ট-লিঙ্ক গেট বন্ধ') : '❌ ব্যর্থ', d.ok)); }
-            /* 🌐 অ্যাড-লিঙ্ক খোলার-জায়গা (মালিকের ইমপ্রেশন-টগল): ভেতরে=মিনি-ব্রাউজার / বাইরে=Chrome —
-               Monetag Telegram-ট্র্যাফিক কাউন্ট করে, তবু মালিক প্যানেল-ডেটা দেখে বদলাতে পারবেন */
-            function saveOpenMode(v) { monetagPost({action: 'set_open_mode', value: v},
-                v === 'external' ? '🌐 অ্যাড-লিঙ্ক এখন বাইরের ব্রাউজারে (Chrome) খুলবে' : '🧭 অ্যাড-লিঙ্ক এখন মিনি-ব্রাউজারে খুলবে'); }
+            /* 🧩 ২৬শ রাউন্ড (মালিকের হুকুম — ON/OFF সুইচ): ON = মিনি-ব্রাউজার সিস্টেম ('auto' —
+               Android-এ অ্যাপের ভিতরে, iPhone/Mac/পিসিতে সিস্টেম-ব্রাউজারে);
+               OFF = সরাসরি ডিফল্ট ব্রাউজারে ('external' — আগের সিস্টেম)।
+               ১৮+ অ্যাড দুই অবস্থাতেই ডিফল্ট ব্রাউজারেই যাবে (ফ্রেমে রেন্ডার হয় না — ইনকাম-নিরাপত্তা) */
+            function saveBrowserSw(on) { monetagPost({action: 'set_open_mode', value: on ? 'auto' : 'external'},
+                on ? '🧩 মিনি-ব্রাউজার সিস্টেম চালু — অ্যাড অ্যাপের ভিতরে খুলবে (ডিভাইস বুঝে নেবে)' : '🌐 মিনি-ব্রাউজার বন্ধ — সব অ্যাড সরাসরি ডিফল্ট ব্রাউজারে খুলবে'); }
             async function saveCoinCfg() {
                 const body = { coin_per_quality: parseInt(document.getElementById('coinPerQualityInp').value || '0', 10) || null,
                                adcoin_reward: parseInt(document.getElementById('adcoinRewardInp').value || '0', 10) || null,
@@ -7877,7 +7875,7 @@ async def web_ui(request: Request):
             let qState = null; let activeQFile = null;
             let adMonetagFlow = false;  // 🆕 মনিটেক-ফ্লো ফ্ল্যাগ: old-সতর্কতা-মোডাল → ইন-অ্যাপ অ্যাড → ফাইল
             let adSkipMonetagRoll = false;  // 🆕 ২২শ রাউন্ড: রোটেশন-সিদ্ধান্ত একবারই — এই ক্লিকে মনিটেক হয়ে গেলে/বাদ গেলে adModal-এ আর দ্বিতীয় রোল নয় (ডাবল-রোল লুপ বন্ধ)
-            let adGate = { timer: null, awayMs: 0, awayStart: null, gateId: '', link: '', wait: 10, cb: null, flow: 'file_unlock', movieId: '', running: false, pool: '', inapp: false, done: false };
+            let adGate = { timer: null, awayMs: 0, awayStart: null, gateId: '', link: '', wait: 10, cb: null, flow: 'file_unlock', movieId: '', running: false, pool: '', inapp: false, done: false, adult: false };
             async function loadMonetag() {
                 if (monetagState.loaded) return;
                 monetagState.loaded = true;
@@ -8006,6 +8004,7 @@ async def web_ui(request: Request):
             function runDirectAdGate(flow, movieId, cb, pool) {
                 adGate.flow = flow || 'file_unlock'; adGate.movieId = movieId || ''; adGate.cb = cb; adGate.pool = pool || '';
                 adGate.awayMs = 0; adGate.awayStart = null; adGate.gateId = ''; adGate.running = true; adGate.inapp = false; adGate.done = false;
+                adGate.adult = false;  /* 🔴 ২৬শ রাউন্ড: আগের গেটের অ্যাডাল্ট-ফ্ল্যাগ লেগে থাকা যেন না ভালো; সার্ভারের adult_link-এ আবার সেট হবে */
                 document.getElementById('adGateMsg').innerHTML = 'গেট প্রস্তুত হচ্ছে...';
                 document.getElementById('adGateBtn').style.display = 'none';
                 document.getElementById('adGateModal').style.display = 'flex';
@@ -8024,6 +8023,10 @@ async def web_ui(request: Request):
                         return;
                     }
                     adGate.gateId = g.gate_id; adGate.link = g.link; adGate.wait = g.wait || 10;
+                    /* 🔴 ২৬শ রাউন্ড (মালিকের হুকুম — "১৮+ অ্যাড শো করে না"): সার্ভার বলে দেয় লিঙ্কটা
+                       অ্যাডাল্ট-পুলের কি না — অ্যাডাল্ট হলে ক্লায়েন্ট সরাসরি ডিফল্ট ব্রাউজারে খুলবে
+                       (১৮+ অ্যাড-পেজ মিনি-ব্রাউজারের iframe-এ রেন্ডার-ই করে না → সাদা-পেজ → ইনকাম-ক্ষতি) */
+                    adGate.adult = !!g.adult_link;
                     /* 🆕 ১৩শ রাউন্ড: গেট localStorage-এ সেভ — টেলিগ্রামের ইন-অ্যাপ ব্রাউজারে অ্যাড খুললে
                        মিনি-অ্যাপ রিলোড হয়ে গেলেও ফিরে এসে অটোমেটিক ভেরিফাই/ডেলিভারি হবে */
                     try { localStorage.setItem('mb_adgate_pend', JSON.stringify({g: g.gate_id, f: adGate.flow, m: adGate.movieId || '', w: adGate.wait, t: Date.now()})); } catch(e) {}
@@ -8063,6 +8066,11 @@ async def web_ui(request: Request):
                  অ্যাড-নেটওয়ার্ক প্রপারলি চলে (iframe-এর XFO/কুকি-ব্লক সমস্যা নেই); কাউন্টডাউন-ওভারলে +
                  অটো-ভেরিফাই দুই পথেই অক্ষত — গেট-পাস ও ফাইল-ডেলিভারি একই থাকে */
             function inappAdUseExternal_() {
+                /* 🔴 ২৬শ রাউন্ড (মালিকের হুকুম — "১৮+ অ্যাড শো করে না"): অ্যাডাল্ট-পুলের লিঙ্ক
+                   সবসময় ডিফল্ট ব্রাউজারে — ১৮+ অ্যাড-নেটওয়ার্কের পেজ মিনি-ব্রাউজারের iframe-এ
+                   রেন্ডার-ই করে না (ফ্রেম-বাস্ট/চ্যালেঞ্জ → সাদা পেজ), ওখানেই বেশি ইনকাম;
+                   সিস্টেম-ব্রাউজারে ওরা প্রপারলি দেখায় → অ্যাড-ভিউ + ইনকাম নিশ্চিত */
+                if (inappAdSt.mode === 'gate' && typeof adGate !== 'undefined' && adGate.adult) return true;
                 const m = monetagState.open_mode || 'auto';
                 if (m === 'external') return true;
                 if (m === 'inapp') return false;
@@ -10459,7 +10467,10 @@ async def ad_gate_start(d: GateStartModel):
         # 🆕 ১৪শ রাউন্ড: now_ms = গেট-স্টার্টের সার্ভার-ঘড়ি (unix ms) — ক্লায়েন্ট verify-তে elapsed_ms
         # ব্যাকআপ-হিসাব পাঠায় (রিলোড/bfcache-কেসেও অ্যাডে-কাটানো সময় গোনা হয়)
         return {"ok": True, "gate_id": gid_str, "link": link,
-                "wait": wait_used, "count": ac, "pool": pool_size, "now_ms": int(now.timestamp() * 1000)}
+                "wait": wait_used, "count": ac, "pool": pool_size, "now_ms": int(now.timestamp() * 1000),
+                # 🔴 ২৬শ রাউন্ড: লিঙ্কটা অ্যাডাল্ট-পুলের কি না — ক্লায়েন্ট এটা দেখেই অ্যাডাল্ট-লিঙ্ক
+                # সরাসরি ডিফল্ট ব্রাউজারে খোলে (১৮+ অ্যাড-পেজ মিনি-ব্রাউজারের iframe-এ রেন্ডার করে না)
+                "adult_link": bool(d.adult)}
     except Exception as e:
         print(f"ad_gate_start error: {e}")
         return {"ok": False, "msg": "error"}
