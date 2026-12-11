@@ -3743,6 +3743,8 @@ async def admin_panel_ui(request: Request, auth: bool = Depends(verify_admin)):
                             <input type="text" id="monetagLinkInp" placeholder="মনিটেক ডাইরেক্ট লিঙ্ক — https://..." style="flex:1; min-width:180px;">
                             <button class="btn btn-grad" onclick="addMonetagLink()"><i class="fa-solid fa-plus"></i> লিঙ্ক যোগ</button>
                         </div>
+                        <!-- 🩺 ডায়াগনস্টিক বক্স: মনিটেক-অ্যাড কেন আসছে না — গত ২৪ ঘণ্টার ফেল-কারণের গোনা -->
+                        <div id="monetagDiag" class="note" style="display:none; margin-top:10px; border-color:rgba(56,189,248,.4);"></div>
                         <div id="monetagPool" style="margin-top:10px;"><div class="empty">লোড হচ্ছে...</div></div>
                         <div class="note">💡 Monetag ড্যাশবোর্ড → Zones → Telegram MiniApp → Rewarded Interstitial-এর কোডটা এখানে দিন (শুধু জোন-নম্বর <b>10919497</b> বা <b>show_10919497</b> দিলেও চলবে; পুরো &lt;script&gt; ট্যাগ পেস্ট করলে সবচেয়ে নির্ভরযোগ্য)। যত খুশি কোড/লিঙ্ক যোগ দিন — রোটেশনে র‍্যান্ডমলি ঘুরবে; × চেপে মুছে ফেলাও যায়।</div>
                     </div>
@@ -4379,6 +4381,20 @@ async def admin_panel_ui(request: Request, auth: bool = Depends(verify_admin)):
                 const el = document.getElementById('monetagPool');
                 const _sel = document.getElementById('adOpenModeSel');  /* 🌐 অ্যাড-লিঙ্ক খোলার-জায়গা টগল */
                 if (_sel) _sel.value = (d.open_mode === 'external') ? 'external' : 'inapp';
+                /* 🩺 ডায়াগনস্টিক (গত ২৪ ঘণ্টা): মনিটেক-অ্যাড কেন আসছে না — এখন প্যানেলেই দৃশ্যমান */
+                const _diag = d.diag || {};
+                const _diagKeys = Object.keys(_diag);
+                const _de = document.getElementById('monetagDiag');
+                if (_de) {
+                    if (!_diagKeys.length) { _de.style.display = 'none'; }
+                    else {
+                        const _lbl = { ad_ok: '✅ অ্যাড চলেছে', sdk_missing: '⚠️ SDK ফাংশন তৈরি হয়নি (জোন দিলে স্ট্যান্ডার্ড-ডোমেইন স্ক্রিপ্ট লোড ব্যর্থ)', sdk_script_error: '⚠️ SDK স্ক্রিপ্ট নেটওয়ার্ক-এরর', ad_not_seen: '⏳ show_ কল হয়েছে, অ্যাড-ইনভেন্টরি আসেনি', no_entries: '🚫 মনিটেক-পুল খালি' };
+                        _de.style.display = 'block';
+                        _de.innerHTML = '<b>🩺 অ্যাড-ডায়াগনস্টিক (গত ২৪ ঘণ্টা):</b><br>' + _diagKeys.map(function(k) {
+                            return (_lbl[k] || k) + ' × ' + bnNum(_diag[k]); }).join('<br>') +
+                            (_diag.sdk_missing || _diag.sdk_script_error ? '<br>💡 সমাধান: জোন-নম্বর শুধু না দিয়ে Monetag ড্যাশবোর্ড থেকে <b>পুরো &lt;script&gt; ট্যাগ</b> পেস্ট করুন (আপনার অ্যাকাউন্টের SDK-ডোমেইন ভিন্ন হতে পারে)।' : '');
+                    }
+                }
                 if (!(d.entries || []).length) { el.innerHTML = '<div class="empty">পুল খালি — উপরে কোড/লিঙ্ক যোগ করুন (রোটেশনে ঘুরবে)</div>'; return; }
                 el.innerHTML = d.entries.map(function(e) {
                     const v = e.value || '';
@@ -6590,9 +6606,8 @@ async def web_ui(request: Request):
             #inappAdProg { height:3px; background:#1F2A44; flex:0 0 auto; }
             #inappAdProg i { display:block; height:100%; width:100%; background:linear-gradient(90deg,#7C6CFF,#22D3EE); transition:width .25s linear; }
             #inappAdFrame { flex:1 1 auto; width:100%; border:none; background:#fff; }
-            #inappAdFoot { flex:0 0 auto; display:flex; align-items:center; justify-content:space-between; gap:8px; padding:8px 12px; background:#111827; border-top:1px solid #1F2A44; }
-            #inappAdFoot .note { font-size:10.5px; color:#64748B; font-weight:600; }
-            #inappAdExtBtn { font-size:11.5px; font-weight:800; color:#93C5FD; background:rgba(59,130,246,.14); border:1px solid rgba(59,130,246,.35); padding:6px 12px; border-radius:999px; cursor:pointer; white-space:nowrap; }
+            /* 🧹 মালিকের হুকুম (২৪শ রাউন্ড): ওভারলে ফুটার (🔒 নোট + 🌐 ব্রাউজার-বাটন) সম্পূর্ণ বাদ —
+               পেজ ক্লিন; iframe-ই এখন পুরো নিচের অংশ দখল করে */
         </style>
         <div id="inappAdBrowser">
             <div id="inappAdBar">
@@ -6605,10 +6620,7 @@ async def web_ui(request: Request):
             </div>
             <div id="inappAdProg"><i id="inappAdProgBar"></i></div>
             <iframe id="inappAdFrame" src="about:blank" sandbox="allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-forms allow-top-navigation-by-user-activation" referrerpolicy="no-referrer-when-downgrade"></iframe>
-            <div id="inappAdFoot">
-                <span class="note">🔒 সময় শেষ হলে ফাইল/আনলক অটোমেটিক পেয়ে যাবেন</span>
-                <span id="inappAdExtBtn" onclick="inappAdOpenExternal_()">🌐 অ্যাড দেখা যাচ্ছে না? ব্রাউজারে খুলুন</span>
-            </div>
+            <!-- 🧹 ফুটার বাদ (মালিকের হুকুম): 🔒 নোট + 🌐 ব্রাউজার-খোলা বাটন সরানো হয়েছে — ক্লিন পেজ -->
         </div>
         <!-- 🆕 ১২শ রাউন্ড: থিম-ম্যাচ সতর্ক-মোডাল — ডাউনলোড/ওয়াচ গেটে ১০(৫) সেকেন্ডের আগে ফিরে এলে
              টেলিগ্রাম-alert-এর বদলে আমাদের নিজের সুন্দর ডিজাইন: ⏰ + লাল-বক্স মেসেজ + আবার-দেখা বাটন -->
@@ -7845,7 +7857,16 @@ async def web_ui(request: Request):
                (tg.showAlert) + সতর্ক-বার্তা মোডাল খোলা থাকবে; আলাদা সতর্ক-পেজ-মোডাল সরিয়ে দেওয়া হয়েছে */
             /* ═══ 🆕 মালিকের ১১শ রাউন্ড: মনিটেক-গেট + ডাইরেক্ট-লিঙ্ক গেট (দুই আলাদা গেট) +
                প্রতি-কোয়ালিটি আনলক-মোডাল + বন্ধু-শেয়ার আনলক + বিজ্ঞাপন-দেখে-কয়েন ═══ */
-            let monetagState = { enabled: false, codes: [], links: [], loaded: false };
+            let monetagState = { enabled: false, codes: [], links: [], loaded: false, open_mode: 'inapp' };
+            /* 🩺 মনিটেক-ডায়াগনস্টিক (মালিকের "মনিটেক অ্যাড আসতেছে না" সমস্যার স্থায়ী-সমাধান):
+               প্রতিটা ফেল-কারণ সার্ভারে রিপোর্ট হয় → অ্যাডমিন প্যানেলের মনিটেক-কার্ডে গোনা দেখা যাবে —
+               ad_ok=অ্যাড চলেছে | sdk_missing=জোন আছে কিন্তু show_ ফাংশন তৈরি হয়নি (SDK-স্ক্রিপ্ট লোড ব্যর্থ) |
+               sdk_script_error=স্ক্রিপ্ট-ট্যাগ নেটওয়ার্ক-এরর | ad_not_seen=show_ কল হয়েছে কিন্তু ১২ সে-তে অ্যাড আসেনি (ইনভেন্টরি) */
+            function _mtDiag(reason) {
+                try { if (typeof INIT_DATA === 'undefined' || !INIT_DATA) return;
+                    fetch('/api/web/ads/monetag/diag', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({initData: INIT_DATA, reason: String(reason || '')})}).catch(function(){});
+                } catch(e) {}
+            }
             let qState = null; let activeQFile = null;
             let adMonetagFlow = false;  // 🆕 মনিটেক-ফ্লো ফ্ল্যাগ: old-সতর্কতা-মোডাল → ইন-অ্যাপ অ্যাড → ফাইল
             let adSkipMonetagRoll = false;  // 🆕 ২২শ রাউন্ড: রোটেশন-সিদ্ধান্ত একবারই — এই ক্লিকে মনিটেক হয়ে গেলে/বাদ গেলে adModal-এ আর দ্বিতীয় রোল নয় (ডাবল-রোল লুপ বন্ধ)
@@ -7871,6 +7892,7 @@ async def web_ui(request: Request):
                     Array.from(tmp.querySelectorAll('script')).forEach(function(s) {
                         const sc = document.createElement('script');
                         Array.from(s.attributes).forEach(function(a) { sc.setAttribute(a.name, a.value); });
+                        sc.onerror = function() { _mtDiag('sdk_script_error'); };  /* 🩺 SDK-স্ক্রিপ্ট লোড-এরর রিপোর্ট */
                         document.head.appendChild(sc);
                     });
                 } catch(e) {}
@@ -7894,7 +7916,9 @@ async def web_ui(request: Request):
                        কাজ করতেছে না" তার মূল কারণ): সব SDK-কোড ক্রমে চেষ্টা → কেউ না চললে মনিটেক
                        লিঙ্ক-পুল (pool='monetag' ভেরিফাইড গেট) → কেউ না হলে reject (কলার নরমাল
                        ডাইরেক্ট-গেটে ফলব্যাক করবে) — মনিটেক কখনো আটকায় না */
-                    const codes = (monetagState.codes || []).filter(function(c) { const fn = window['show_' + c.zone]; return fn && typeof fn === 'function'; });
+                    const _zones = (monetagState.codes || []);
+                    function _fnZones() { return _zones.filter(function(c) { const fn = window['show_' + c.zone]; return fn && typeof fn === 'function'; }); }
+                    let codes = _fnZones();
                     const links = (monetagState.links || []).filter(function(l) { return l && String(l).indexOf('http') === 0; });
                     let _i = 0;
                     /* 🆕 ২২শ রাউন্ড (মালিকের স্ক্রিনশট-১/৩ হুকুম — "মনিটেক অ্যাড শেষ করে Continue চাপলেও
@@ -7923,18 +7947,18 @@ async def web_ui(request: Request):
                             /* অ্যাড-ওভারলে বন্ধ (iframe বেসলাইনে ফিরল) + মাত্র ১০+ সে দেখা হয়েছে, প্রমিস ঝুলে → Continue শেষ ধরা হলো */
                             if (adSeen && !_graceTo && _n <= _base && (Date.now() - adSeenAt) >= 10000) {
                                 _graceTo = setTimeout(function() {
-                                    if (!settled) { settled = true; _cleanup(); resolve({how: 'code'}); }
+                                    if (!settled) { settled = true; _cleanup(); _mtDiag('ad_ok'); resolve({how: 'code'}); }
                                 }, 1500);
                             }
                         }, 300);
                         _shortTo = setTimeout(function() {
                             if (settled) return;
-                            if (!adSeen) { settled = true; _cleanup(); tryCode(); return; }  // অ্যাড আসেনি (ইনভেন্টরি নেই) → পরের টার্গেট
+                            if (!adSeen) { settled = true; _cleanup(); _mtDiag('ad_not_seen'); tryCode(); return; }  // অ্যাড আসেনি (ইনভেন্টরি নেই) → পরের টার্গেট
                             _longTo = setTimeout(function() { if (!settled) { settled = true; _cleanup(); tryCode(); } }, 240000);  // অ্যাড চলছে → Continue/settle পর্যন্ত অপেক্ষা
                         }, 12000);
                         try {
                             Promise.resolve(fn()).then(
-                                function() { if (!settled) { settled = true; _cleanup(); resolve({how: 'code'}); } },
+                                function() { if (!settled) { settled = true; _cleanup(); _mtDiag('ad_ok'); resolve({how: 'code'}); } },
                                 function() { if (!settled) { settled = true; _cleanup(); tryCode(); } }
                             );
                         } catch(e) { if (!settled) { settled = true; _cleanup(); tryCode(); } }
@@ -7949,7 +7973,24 @@ async def web_ui(request: Request):
                             reject('early');
                         }, 'monetag');
                     }
-                    if (codes.length) tryCode(); else tryLink();
+                    /* 🩺 SDK-ওয়েট: জোন-এন্ট্রি আছে কিন্তু show_ ফাংশন এখনো তৈরি হয়নি → স্ক্রিপ্ট লোডের
+                       জন্য ৩ সেকেন্ধা অপেক্ষা (প্রতি ২৫০ms চেক) — তবু না হলে ডায়াগনস্টিক 'sdk_missing'
+                       রিপোর্ট + লিঙ্ক/ডাইরেক্ট-ফলব্যাক (আগে এখানে কোনো অপেক্ষা ছিল না — স্ক্রিপ্ট দেরিতে
+                       লোড হলে মনিটেক-অ্যাড সাইলেন্টলি স্কিপ হয়ে যেত — মালিকের সমস্যার মূল কারণগুলোর একটা) */
+                    function _begin() {
+                        if (codes.length) { tryCode(); return; }
+                        if (_zones.length) _mtDiag('sdk_missing');
+                        if (links.length) { tryLink(); return; }
+                        _mtDiag('no_entries');
+                        reject('no_ad');
+                    }
+                    if (_zones.length && !codes.length) {
+                        let _w = 0;
+                        const _sdkWait = setInterval(function() {
+                            _w += 250; codes = _fnZones();
+                            if (codes.length || _w >= 3000) { clearInterval(_sdkWait); _begin(); }
+                        }, 250);
+                    } else { _begin(); }
                 });
             }
             /* ▶ ডাইরেক্ট-লিঙ্ক গেট (স্ক্রিনশট-৩ নতুন ডিজাইন): সার্ভার-গেট + away-টাইম কাউন্টডাউন;
@@ -7985,31 +8026,68 @@ async def web_ui(request: Request):
             /* ═══ 🆕 ইন-অ্যাপ অ্যাড-ব্রাউজার (মালিকের নতুন সিস্টেম) ═══
                ডাইরেক্ট-লিঙ্ক আর বাইরের ব্রাউজারে না নিয়ে মিনি-অ্যাপের ভিতরেই ওয়েবসাইট-ভিউ:
                টপ-বারে "Ad" ব্যাজ + লোগো + বটের নাম + কাউন্টডাউন + ✕ বাটন।
-               • কাউন্টডাউন শেষ হলে অটোমেটিক ভেরিফাই → আনলক/ফাইল ডেলিভারি
+               • 🧹 ফুটার বাদ (মালিকের হুকুম) — পেজ ক্লিন, iframe-ই পুরো নিচের অংশ
+               • 🆕 লোড-ওয়েট (মালিকের "অ্যাড না দেখেই ১০ সেকেন্ড শেষ" সমস্যার ফিক্স):
+                 কাউন্টডাউন শুরু হয় **iframe-এর অ্যাড-পেজ লোড হলে** — তার আগে চিপে
+                 "লোড হচ্ছে…" দেখায়; ৭ সে-তে লোড না হলে একবার ক্যাশ-বাস্টার রিট্রাই;
+                 ১২ সে-তেও না হলে সেফটি-স্টার্ট (গেট কখনো আটকায় না)
                • ✕ চাপলে সময়ের আগে বাধা দেয় ("X সেকেন্ড বাকি"), শেষ হলে বন্ধ করা যায়
-               • iframe-এ অ্যাড না খুললে নিচের ফলব্যাক বাটন → বাইরের ব্রাউজার (কাউন্টডাউন চলতেই থাকে)
                • mode='gate'    → runDirectAdGate-এর সার্ভার-গেট (verify দিয়ে শেষ)
                • mode='generic' → old-adModal/Watch Now গেট — নিজের কলব্যাক (অটো-সেন্ড/ভেরিফাই) */
-            let inappAdSt = { active: false, mode: '', timer: null, wait: 10, t0: 0, done: false, cb: null, link: '' };
+            let inappAdSt = { active: false, mode: '', timer: null, wait: 10, t0: 0, done: false, cb: null, link: '', loading: false, loadWaitTimer: null, retryTimer: null };
+            function inappAdStartCountdown_() {
+                /* ⏱️ আসল কাউন্টডাউন-স্টার্ট — অ্যাড-পেজ লোড হলে/সেফটি-ক্যাপে ডাকা হয়;
+                   টাইমার একবারই শুরু — সেফটি-ক্যাপের পরে দেরিতে লোড হলেও রিসেট হবে না */
+                if (!inappAdSt.active || inappAdSt.done || inappAdSt.timer) return;
+                inappAdSt.loading = false; inappAdSt.t0 = Date.now();
+                inappAdUI_(inappAdSt.wait * 1000);
+                inappAdSt.timer = setInterval(inappAdTick_, 250);
+            }
+            function inappAdFrameOnload_() {
+                /* 🖼 iframe-এ অ্যাড-পেজ লোড হয়েছে → এখনই কাউন্টডাউন শুরু (মালিকের ফিক্স) */
+                if (!inappAdSt.active || inappAdSt.done) return;
+                try { if (inappAdSt.loadWaitTimer) { clearTimeout(inappAdSt.loadWaitTimer); inappAdSt.loadWaitTimer = null; } if (inappAdSt.retryTimer) { clearTimeout(inappAdSt.retryTimer); inappAdSt.retryTimer = null; } } catch(e) {}
+                inappAdStartCountdown_();
+            }
             function inappAdOpenUI_(link, waitSec, mode, cb) {
                 adGate.inapp = true; adGate.done = false;
+                if (inappAdSt.timer) { clearInterval(inappAdSt.timer); inappAdSt.timer = null; }  /* পুরনো সেশনের টাইমার — নতুন গেটে লোড-ওয়েট স্টেট ওভাররাইড করতে পারে না */
                 inappAdSt.active = true; inappAdSt.mode = mode || 'generic'; inappAdSt.link = String(link || '');
                 inappAdSt.wait = Math.max(1, parseInt(waitSec) || 10); inappAdSt.t0 = Date.now();
                 inappAdSt.done = false; inappAdSt.cb = cb || null;
+                inappAdSt.loading = false;
+                document.getElementById('adGateModal').style.display = 'none';
+                document.getElementById('inappAdBrowser').style.display = 'flex';
                 if (monetagState.open_mode === 'external') {
                     /* 🌐 মালিকের ইমপ্রেশন-টগল ("বাইরে (Chrome)") — অ্যাড-লিঙ্ক ডিফল্ট ব্রাউজারে খুলে যায়
                        (নেটওয়ার্কের কুকি-ভেরিফিকেশন সবচেয়ে ভালো পায়); কাউন্টডাউন-ওভারলে ও অটো-ভেরিফাই
                        তবু এখানেই চলতে থাকে — গেট-পাস ও ফাইল-ডেলিভারি নিশ্চিত */
                     try { document.getElementById('inappAdFrame').src = 'about:blank'; } catch(e) {}
                     try { tg.openLink(link); } catch(e) { try { window.open(link, '_blank'); } catch(e2) {} }
-                } else {
-                    try { document.getElementById('inappAdFrame').src = link; } catch(e) {}
+                    inappAdStartCountdown_();  // বাইরে খুলছে — অপেক্ষার দরকার নেই, এখনই টাইমার
+                    return;
                 }
-                document.getElementById('adGateModal').style.display = 'none';
-                document.getElementById('inappAdBrowser').style.display = 'flex';
-                inappAdUI_(inappAdSt.wait * 1000);
-                if (inappAdSt.timer) clearInterval(inappAdSt.timer);
-                inappAdSt.timer = setInterval(inappAdTick_, 250);
+                /* 🖼 ইন-অ্যাপ মোড: কাউন্টডাউন এখনই শুরু নয় — চিপে "লোড হচ্ছে…", iframe-লোডে শুরু */
+                inappAdSt.loading = true;
+                try { document.getElementById('inappAdFrame').src = link; } catch(e) { inappAdStartCountdown_(); return; }
+                const chip = document.getElementById('inappAdTimerChip');
+                try { chip.innerHTML = '⏳ লোড হচ্ছে…'; chip.className = 'load'; document.getElementById('inappAdCloseBtn').className = 'load'; document.getElementById('inappAdProgBar').style.width = '100%'; } catch(e2) {}
+                try {
+                    const fr = document.getElementById('inappAdFrame');
+                    if (inappAdSt._onload) { try { fr.removeEventListener('load', inappAdSt._onload); } catch(e3) {} }
+                    inappAdSt._onload = inappAdFrameOnload_;
+                    fr.addEventListener('load', inappAdFrameOnload_);
+                } catch(e4) { inappAdStartCountdown_(); return; }
+                /* 🔁 ৭ সে: লোড না হলে একবার ক্যাশ-বাস্টার রিট্রাই (স্লো নেটওয়ার্কে ফাঁকা-সাদা পেজ ফিক্স) */
+                inappAdSt.retryTimer = setTimeout(function() {
+                    if (!inappAdSt.active || inappAdSt.done || !inappAdSt.loading) return;
+                    try { const fr2 = document.getElementById('inappAdFrame'); fr2.src = inappAdSt.link + (inappAdSt.link.indexOf('?') > -1 ? '&' : '?') + 'mbretry=' + Date.now(); } catch(e) {}
+                }, 7000);
+                /* 🛡 ১২ সে: সেফটি-ক্যাপ — কাউন্টডাউন তবু শুরু (গেট কখনো আটকাবে না) */
+                inappAdSt.loadWaitTimer = setTimeout(function() {
+                    if (!inappAdSt.active || inappAdSt.done || !inappAdSt.loading) return;
+                    inappAdStartCountdown_();
+                }, 12000);
             }
             function inappAdTick_() {
                 if (!inappAdSt.active) return;
@@ -8045,10 +8123,14 @@ async def web_ui(request: Request):
             function inappAdHide_() {
                 inappAdSt.active = false;
                 if (inappAdSt.timer) { clearInterval(inappAdSt.timer); inappAdSt.timer = null; }
+                /* 🧹 লোড-ওয়েট টাইমার + iframe-লিসেনার পরিষ্কার — পরের গেটে বাসি হ্যান্ডলার চলবে না */
+                try { if (inappAdSt.loadWaitTimer) { clearTimeout(inappAdSt.loadWaitTimer); inappAdSt.loadWaitTimer = null; } if (inappAdSt.retryTimer) { clearTimeout(inappAdSt.retryTimer); inappAdSt.retryTimer = null; } } catch(e) {}
+                try { const fr = document.getElementById('inappAdFrame'); if (inappAdSt._onload) { fr.removeEventListener('load', inappAdSt._onload); inappAdSt._onload = null; } } catch(e2) {}
+                inappAdSt.loading = false;
                 try {
                     document.getElementById('inappAdBrowser').style.display = 'none';
                     document.getElementById('inappAdFrame').src = 'about:blank';
-                } catch(e) {}
+                } catch(e3) {}
             }
             function inappAdCloseClick_() {
                 if (!inappAdSt.active) return;
@@ -8061,12 +8143,6 @@ async def web_ui(request: Request):
                 }
                 if (inappAdSt.mode === 'gate') { adGateVerify_(); return; }
                 inappAdHide_(); inappAdFinish_();
-            }
-            function inappAdOpenExternal_() {
-                /* 🌐 ফলব্যাক: অ্যাড-নেটওয়ার্ক iframe আটকে দিলে বাইরের ব্রাউজারে খোলা —
-                   ওভারলে/কাউন্টডাউন চলতেই থাকবে; সময় শেষ হলে অটো-ভেরিফাই নিজেই হবে */
-                const u = inappAdSt.link;
-                try { tg.openLink(u); } catch(e) { try { window.open(u, '_blank'); } catch(e2) {} }
             }
             function adGateOpen_() {
                 /* 🆕 ইন-অ্যাপ ব্রাউজার-ই ডিফল্ট — gate-মোড: শেষ হলে adGateVerify_ নিজে থেকেই */
@@ -11035,7 +11111,7 @@ async def unlock_ad(d: MovieActionModel):
     """📺 একটা অ্যাড (১০ সেকেন্ড) দেখা শেষ → প্রগ্রেস +১; টার্গেট পূর্ণ হলে সব কোয়ালিটি পারমানেন্ট আনলক।
     সার্ভার-প্রহরী: পরপর দুই কাউন্টের ফাঁক ন্যূনতম ৯ সেকেন্ড (১০-সেকেন্ড নিয়ম কাটানো যাবে না)"""
     try:
-        wuid, _ = tg_user_from_init(d.initData)
+        wuid, _pn, _pu = await sync_user_profile(d.initData)  # 🪪 আনলক-লগে ফুল-নেম + @username ফ্রেশ রাখে
         if not wuid or not validate_tg_data(d.initData): return {"ok": False, "msg": "auth"}
         m = await db.movies.find_one({"_id": ObjectId(d.movie_id)}, {"ads_required": 1, "title": 1})
         if not m: return {"ok": False, "msg": "nomovie"}
@@ -11217,7 +11293,7 @@ async def unlock_file_status(d: MovieActionModel):
 async def unlock_file_coins(d: MovieActionModel):
     """🪙 প্রতি-কোয়ালিটি কয়েন-আনলক (অ্যাটমিক): coin_per_quality কাটে → unlocked_files-এ এই ফাইল"""
     try:
-        wuid, _ = tg_user_from_init(d.initData)
+        wuid, _pn, _pu = await sync_user_profile(d.initData)  # 🪪 আনলক-লগে ফুল-নেম + @username ফ্রেশ রাখে
         if not wuid or not validate_tg_data(d.initData): return {"ok": False, "msg": "auth"}
         _fm = await db.movies.find_one({"_id": ObjectId(d.movie_id)}, {"title": 1})
         if not _fm: return {"ok": False, "msg": "nomovie"}
@@ -11246,7 +11322,7 @@ async def unlock_file_ad(d: FileAdModel):
     • kind='direct' → /api/ad/start (flow=file_unlock) এর ভেরিফাইড গেট লাগবেই — ১০ সেকেন্ড
       away-টাইম সার্ভার-যাচাই (বিকন-হিসাব), টাইমার-চালাকি কাজ করবে না"""
     try:
-        wuid, _ = tg_user_from_init(d.initData)
+        wuid, _pn, _pu = await sync_user_profile(d.initData)  # 🪪 আনলক-লগে ফুল-নেম + @username ফ্রেশ রাখে
         if not wuid or not validate_tg_data(d.initData): return {"ok": False, "msg": "auth"}
         _fm = await db.movies.find_one({"_id": ObjectId(d.movie_id)}, {"title": 1})
         if not _fm: return {"ok": False, "msg": "nomovie"}
@@ -11320,6 +11396,21 @@ async def unlock_share_claim(d: MovieActionModel):
         return {"ok": True, "claimed": True}
     except Exception as e:
         print(f"share claim error: {e}"); return {"ok": False}
+
+@app.post("/api/web/ads/monetag/diag")
+async def web_monetag_diag(d: dict = Body(...)):
+    """🩺 মনিটেক-ডায়াগনস্টিক রিপোর্ট (মালিকের "মনিটেক অ্যাড আসতেছে না" সমস্যার স্থায়ী-সমাধান):
+    মিনি-অ্যাপ থেকে ফেল-কারণ এখানে আসে — ad_ok / sdk_missing / sdk_script_error / ad_not_seen /
+    no_entries — stat_events (kind=mt_diag)-এ সেভ, প্যানেলের মনিটেক-কার্ডে গত ২৪ ঘণ্টার গোনা দেখা যাবে"""
+    try:
+        _init = str(d.get("initData") or "")
+        wuid, _ = tg_user_from_init(_init)
+        if not wuid or not validate_tg_data(_init): return {"ok": False}
+        reason = str(d.get("reason") or "").strip()[:40] or "unknown"
+        await stat_event("mt_diag", wuid, detail=reason)
+        return {"ok": True}
+    except Exception as e:
+        print(f"monetag diag error: {e}"); return {"ok": False}
 
 @app.post("/api/web/ads/monetag")
 async def web_monetag_ads(d: dict = Body(...)):
@@ -11422,9 +11513,19 @@ class MonetagModel(BaseModel):
 
 @app.get("/api/admin/monetag")
 async def admin_monetag_get(auth: bool = Depends(verify_admin)):
-    """📺 অ্যাডমিন: মনিটেক কনফিগ (সুইচ + সব এন্ট্রি + অ্যাড-লিঙ্ক খোলার-জায়গা)"""
+    """📺 অ্যাডমিন: মনিটেক কনফিগ (সুইচ + সব এন্ট্রি + অ্যাড-লিঙ্ক খোলার-জায়গা + 🩺 ডায়াগনস্টিক)"""
     cfg = await monetag_get_cfg()
-    return {"ok": True, **cfg, "open_mode": str(await get_setting("ad_link_open_mode", "inapp"))}
+    diag: dict = {}
+    try:
+        since = datetime.datetime.utcnow() - datetime.timedelta(hours=24)
+        rows = await db.stat_events.aggregate([
+            {"$match": {"kind": "mt_diag", "at": {"$gte": since}}},
+            {"$group": {"_id": "$detail", "n": {"$sum": 1}}}
+        ]).to_list(30)
+        for r in rows: diag[str(r["_id"])] = int(r.get("n") or 0)
+    except Exception:
+        diag = {}
+    return {"ok": True, **cfg, "open_mode": str(await get_setting("ad_link_open_mode", "inapp")), "diag": diag}
 
 @app.post("/api/admin/monetag")
 async def admin_monetag(d: MonetagModel, auth: bool = Depends(verify_admin)):
