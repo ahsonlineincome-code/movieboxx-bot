@@ -3761,6 +3761,12 @@ async def admin_panel_ui(request: Request, auth: bool = Depends(verify_admin)):
                             <div style="flex:1;"><b style="font-size:14px;">🧩 মিনি-ব্রাউজার সিস্টেম (অ্যাপের ভিতরে অ্যাড)</b><div class="sub">সুইচ ON (ডিফল্ট) = অ্যাড অ্যাপের ভিতরের মিনি-ব্রাউজারে খুলবে — ডিভাইস বুঝে নেবে (Android মোবাইলে ভেতরে, iPhone/Mac/পিসি-ল্যাপটপে সিস্টেম-ব্রাউজারে); সুইচ OFF = সব অ্যাড সরাসরি ডিফল্ট ব্রাউজারে (আগের সিস্টেম)। 🔴 ১৮+ অ্যাড সবসময় ডিফল্ট ব্রাউজারেই খুলবে (ওরা ফ্রেমে রেন্ডার করে না — ইনকাম নিশ্চিত রাখতে)। কাউন্টডাউন-ওভারলে + অটো-ভেরিফাই সব অবস্থায় অক্ষত</div></div>
                             <label class="switch" style="align-self:center;"><input type="checkbox" id="adBrowserSw" checked onchange="saveBrowserSw(this.checked)"><span class="slider"></span></label>
                         </div>
+                        <!-- 🔴 ২৭শ রাউন্ড (মালিকের হুকুম): ১৮+ অ্যাডের আলাদা ON/OFF সুইচ —
+                             ON (ডিফল্ট) = মিনি-ব্রাউজার সিস্টেমে (ডিভাইস বুঝে); OFF = সরাসরি ডিফল্ট ব্রাউজারে -->
+                        <div class="row" style="margin-top:12px; align-items:center;">
+                            <div style="flex:1;"><b style="font-size:14px;">🔴 ১৮+ অ্যাড কোথায় খুলবে?</b><div class="sub">সুইচ ON (ডিফল্ট) = ১৮+ অ্যাডও মিনি-ব্রাউজার সিস্টেমে চলবে (ডিভাইস বুঝে নেবে — Android মোবাইলে অ্যাপের ভিতরে, iPhone/Mac/পিসি-ল্যাপটপে সিস্টেম-ব্রাউজারে); সুইচ OFF = ১৮+ অ্যাড সরাসরি ডিফল্ট ব্রাউজারে খুলবে। ফ্রেমে লোড না হলে অ্যাপ নিজেই ১২ সেকেন্ডে বাইরের ব্রাউজারে খুলে দেয় — যে-ই হোক, অ্যাড শো হবেই; কাউন্টডাউন-ওভারলে + অটো-ভেরিফাই সব অবস্থায় অক্ষত</div></div>
+                            <label class="switch" style="align-self:center;"><input type="checkbox" id="adultBrowserSw" checked onchange="saveAdultBrowserSw(this.checked)"><span class="slider"></span></label>
+                        </div>
                         <h3 style="margin-top:18px;"><i class="fa-solid fa-coins" style="color:#FBBF24"></i> আনলক-কয়েন সেটিং (মালিকের কন্ট্রোল)</h3>
                         <div class="row" style="margin-top:10px; flex-wrap:wrap; gap:10px;">
                             <div style="flex:1; min-width:150px;"><label style="font-size:12px; color:var(--mut);">🪙 প্রতি-কোয়ালিটি কয়েন (ডিফল্ট ১০)</label><input type="number" id="coinPerQualityInp" min="1" max="500" style="width:100%;"></div>
@@ -4378,6 +4384,8 @@ async def admin_panel_ui(request: Request, auth: bool = Depends(verify_admin)):
                 const el = document.getElementById('monetagPool');
                 const _sw = document.getElementById('adBrowserSw');  /* 🧩 ২৬শ রাউন্ড: মিনি-ব্রাউজার ON/OFF সুইচ */
                 if (_sw) _sw.checked = (d.open_mode !== 'external');  /* OFF = external (আগের সিস্টেম), ON = মিনি-ব্রাউজার (auto/inapp) */
+                const _asw = document.getElementById('adultBrowserSw');  /* 🔴 ২৭শ রাউন্ড: ১৮+ অ্যাডের নিজস্ব সুইচ */
+                if (_asw) _asw.checked = (d.adult_open_mode !== 'external');  /* ON = auto (মিনি-ব্রাউজার সিস্টেমে), OFF = external */
                 /* 🩺 ডায়াগনস্টিক (গত ২৪ ঘণ্টা): মনিটেক-অ্যাড কেন আসছে না — এখন প্যানেলেই দৃশ্যমান */
                 const _diag = d.diag || {};
                 const _diagKeys = Object.keys(_diag);
@@ -4417,6 +4425,11 @@ async def admin_panel_ui(request: Request, auth: bool = Depends(verify_admin)):
                ১৮+ অ্যাড দুই অবস্থাতেই ডিফল্ট ব্রাউজারেই যাবে (ফ্রেমে রেন্ডার হয় না — ইনকাম-নিরাপত্তা) */
             function saveBrowserSw(on) { monetagPost({action: 'set_open_mode', value: on ? 'auto' : 'external'},
                 on ? '🧩 মিনি-ব্রাউজার সিস্টেম চালু — অ্যাড অ্যাপের ভিতরে খুলবে (ডিভাইস বুঝে নেবে)' : '🌐 মিনি-ব্রাউজার বন্ধ — সব অ্যাড সরাসরি ডিফল্ট ব্রাউজারে খুলবে'); }
+            /* 🔴 ২৭শ রাউন্ড (মালিকের হুকুম — ১৮+-এর আলাদা সুইচ): ON = ১৮+ অ্যাড মিনি-ব্রাউজার
+               সিস্টেমে ('auto' — ডিভাইস বুঝে: Android ভেতরে, iPhone/Mac/পিসি সিস্টেম-ব্রাউজারে);
+               OFF = সরাসরি ডিফল্ট ব্রাউজারে ('external')। মূল সুইচ থেকে স্বাধীন — শুধু ১৮+ লিঙ্কে প্রযোজ্য */
+            function saveAdultBrowserSw(on) { monetagPost({action: 'set_adult_open_mode', value: on ? 'auto' : 'external'},
+                on ? '🔴 ১৮+ অ্যাড মিনি-ব্রাউজার সিস্টেমে চলবে (ডিভাইস বুঝে নেবে)' : '🌐 ১৮+ অ্যাড সরাসরি ডিফল্ট ব্রাউজারে খুলবে'); }
             async function saveCoinCfg() {
                 const body = { coin_per_quality: parseInt(document.getElementById('coinPerQualityInp').value || '0', 10) || null,
                                adcoin_reward: parseInt(document.getElementById('adcoinRewardInp').value || '0', 10) || null,
@@ -6624,7 +6637,7 @@ async def web_ui(request: Request):
                 <button id="inappAdCloseBtn" onclick="inappAdCloseClick_()">✕</button>
             </div>
             <div id="inappAdProg"><i id="inappAdProgBar"></i></div>
-            <iframe id="inappAdFrame" src="about:blank" sandbox="allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-forms allow-top-navigation-by-user-activation" referrerpolicy="no-referrer-when-downgrade"></iframe>
+            <iframe id="inappAdFrame" src="about:blank" sandbox="allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-forms allow-top-navigation-by-user-activation" allow="autoplay; fullscreen; encrypted-media; picture-in-picture; clipboard-write; storage-access" referrerpolicy="no-referrer-when-downgrade"></iframe>
             <!-- 🧹 ফুটার বাদ (মালিকের হুকুম): 🔒 নোট + 🌐 ব্রাউজার-খোলা বাটন সরানো হয়েছে — ক্লিন পেজ -->
         </div>
         <!-- 🆕 ১২শ রাউন্ড: থিম-ম্যাচ সতর্ক-মোডাল — ডাউনলোড/ওয়াচ গেটে ১০(৫) সেকেন্ডের আগে ফিরে এলে
@@ -7862,7 +7875,7 @@ async def web_ui(request: Request):
                (tg.showAlert) + সতর্ক-বার্তা মোডাল খোলা থাকবে; আলাদা সতর্ক-পেজ-মোডাল সরিয়ে দেওয়া হয়েছে */
             /* ═══ 🆕 মালিকের ১১শ রাউন্ড: মনিটেক-গেট + ডাইরেক্ট-লিঙ্ক গেট (দুই আলাদা গেট) +
                প্রতি-কোয়ালিটি আনলক-মোডাল + বন্ধু-শেয়ার আনলক + বিজ্ঞাপন-দেখে-কয়েন ═══ */
-            let monetagState = { enabled: false, codes: [], links: [], loaded: false, open_mode: 'auto' };
+            let monetagState = { enabled: false, codes: [], links: [], loaded: false, open_mode: 'auto', adult_open_mode: 'auto' };
             /* 🩺 মনিটেক-ডায়াগনস্টিক (মালিকের "মনিটেক অ্যাড আসতেছে না" সমস্যার স্থায়ী-সমাধান):
                প্রতিটা ফেল-কারণ সার্ভারে রিপোর্ট হয় → অ্যাডমিন প্যানেলের মনিটেক-কার্ডে গোনা দেখা যাবে —
                ad_ok=অ্যাড চলেছে | sdk_missing=জোন আছে কিন্তু show_ ফাংশন তৈরি হয়নি (SDK-স্ক্রিপ্ট লোড ব্যর্থ) |
@@ -7887,6 +7900,8 @@ async def web_ui(request: Request):
                         /* 🌐 মালিকের ইমপ্রেশন-টগল: external = অ্যাড-লিঙ্ক Chrome/ডিফল্ট ব্রাউজারে খুলবে;
                            কাউন্টডাউন/অটো-ভেরিফাই তবু ওভারলেতেই চলে — গেট পাস নিশ্চিত */
                         monetagState.open_mode = (d.open_mode === 'external' || d.open_mode === 'inapp') ? d.open_mode : 'auto';
+                        /* 🔴 ২৭শ রাউন্ড: ১৮+ অ্যাডের নিজস্ব সুইচ-স্টেট (auto = মিনি-ব্রাউজার, external = ডিফল্ট ব্রাউজার) */
+                        monetagState.adult_open_mode = (d.adult_open_mode === 'external' || d.adult_open_mode === 'inapp') ? d.adult_open_mode : 'auto';
                         monetagState.codes.forEach(function(c) { injectMonetagTag(c.tag); });  // SDK ট্যাগ একবারই ইনজেক্ট → show_<zone>() গ্লোবাল হয়
                     }
                 } catch(e) {}
@@ -8044,7 +8059,7 @@ async def web_ui(request: Request):
                • ✕ চাপলে সময়ের আগে বাধা দেয় ("X সেকেন্ড বাকি"), শেষ হলে বন্ধ করা যায়
                • mode='gate'    → runDirectAdGate-এর সার্ভার-গেট (verify দিয়ে শেষ)
                • mode='generic' → old-adModal/Watch Now গেট — নিজের কলব্যাক (অটো-সেন্ড/ভেরিফাই) */
-            let inappAdSt = { active: false, mode: '', timer: null, wait: 10, t0: 0, done: false, cb: null, link: '', loading: false, loadWaitTimer: null, retryTimer: null };
+            let inappAdSt = { active: false, mode: '', timer: null, wait: 10, t0: 0, done: false, cb: null, link: '', loading: false, loadWaitTimer: null, retryTimer: null, extFallback: false };
             function inappAdStartCountdown_() {
                 /* ⏱️ আসল কাউন্টডাউন-স্টার্ট — অ্যাড-পেজ লোড হলে/সেফটি-ক্যাপে ডাকা হয়;
                    টাইমার একবারই শুরু — সেফটি-ক্যাপের পরে দেরিতে লোড হলেও রিসেট হবে না */
@@ -8066,11 +8081,23 @@ async def web_ui(request: Request):
                  অ্যাড-নেটওয়ার্ক প্রপারলি চলে (iframe-এর XFO/কুকি-ব্লক সমস্যা নেই); কাউন্টডাউন-ওভারলে +
                  অটো-ভেরিফাই দুই পথেই অক্ষত — গেট-পাস ও ফাইল-ডেলিভারি একই থাকে */
             function inappAdUseExternal_() {
-                /* 🔴 ২৬শ রাউন্ড (মালিকের হুকুম — "১৮+ অ্যাড শো করে না"): অ্যাডাল্ট-পুলের লিঙ্ক
-                   সবসময় ডিফল্ট ব্রাউজারে — ১৮+ অ্যাড-নেটওয়ার্কের পেজ মিনি-ব্রাউজারের iframe-এ
-                   রেন্ডার-ই করে না (ফ্রেম-বাস্ট/চ্যালেঞ্জ → সাদা পেজ), ওখানেই বেশি ইনকাম;
-                   সিস্টেম-ব্রাউজারে ওরা প্রপারলি দেখায় → অ্যাড-ভিউ + ইনকাম নিশ্চিত */
-                if (inappAdSt.mode === 'gate' && typeof adGate !== 'undefined' && adGate.adult) return true;
+                /* 🔴 ২৭শ রাউন্ড (মালিকের হুকুম): ১৮+ অ্যাডের **নিজস্ব প্যানেল-সুইচ** —
+                   ON ('auto') = মিনি-ব্রাউজার সিস্টেমে (ডিভাইস বুঝে: Android-এ অ্যাপের ভিতরে,
+                   iPhone/Mac/পিসিতে সিস্টেম-ব্রাউজারে); OFF ('external') = সরাসরি ডিফল্ট ব্রাউজারে।
+                   ফ্রেম-কম্প্যাটিবিলিটি ফিক্স: iframe-এ allow="autoplay; fullscreen; …" যোগ হয়েছে
+                   (১৮+ ভিডিও-অ্যাডের প্লেয়ার আর অটোপ্লে-ব্লক খাবে না) + ১২-সে-তে লোড ফেললে
+                   অটো-বাইরের-ব্রাউজার ফলব্যাক — যে-ই হোক, অ্যাড শো হবেই */
+                if (inappAdSt.mode === 'gate' && typeof adGate !== 'undefined' && adGate.adult) {
+                    const am = monetagState.adult_open_mode || 'auto';
+                    if (am === 'external') return true;   /* ১৮+ সুইচ OFF → সরাসরি ডিফল্ট ব্রাউজারে */
+                    if (am === 'inapp') return false;     /* জবরদস্তি ভেতরে (ভবিষ্যতের অপশন) */
+                    /* 'auto' → মূল সুইচ থেকে স্বাধীন, ডিভাইস-রাউটিং সরাসরি */
+                    try {
+                        const pa = String((typeof tg !== 'undefined' && tg.platform) || '').toLowerCase();
+                        if (pa === 'ios' || pa === 'macos' || pa === 'tdesktop' || pa === 'web') return true;
+                    } catch(ea) {}
+                    return false;                          /* Android → মিনি-ব্রাউজারেই (১৮+ সুইচ ON) */
+                }
                 const m = monetagState.open_mode || 'auto';
                 if (m === 'external') return true;
                 if (m === 'inapp') return false;
@@ -8086,7 +8113,7 @@ async def web_ui(request: Request):
                 inappAdSt.active = true; inappAdSt.mode = mode || 'generic'; inappAdSt.link = String(link || '');
                 inappAdSt.wait = Math.max(1, parseInt(waitSec) || 10); inappAdSt.t0 = Date.now();
                 inappAdSt.done = false; inappAdSt.cb = cb || null;
-                inappAdSt.loading = false;
+                inappAdSt.loading = false; inappAdSt.extFallback = false;  /* 🌐 ফলব্যাক-ফ্ল্যাগ ফ্রেশ */
                 document.getElementById('adGateModal').style.display = 'none';
                 document.getElementById('inappAdBrowser').style.display = 'flex';
                 if (inappAdUseExternal_()) {
@@ -8114,9 +8141,19 @@ async def web_ui(request: Request):
                     if (!inappAdSt.active || inappAdSt.done || !inappAdSt.loading) return;
                     try { const fr2 = document.getElementById('inappAdFrame'); fr2.src = inappAdSt.link + (inappAdSt.link.indexOf('?') > -1 ? '&' : '?') + 'mbretry=' + Date.now(); } catch(e) {}
                 }, 7000);
-                /* 🛡 ১২ সে: সেফটি-ক্যাপ — কাউন্টডাউন তবু শুরু (গেট কখনো আটকাবে না) */
+                /* 🛡 ১২ সে: সেফটি-ক্যাপ — কাউন্টডাউন তবু শুরু (গেট কখনো আটকাবে না);
+                   🌐 ২৭শ রাউন্ড (গেট-মোড): এতক্ষণেও iframe লোড হয়নি মানে পেজটা ফ্রেমে
+                   রেন্ডার করছে না (XFO/ব্লক/স্টাল) → একই লিঙ্ক বাইরের ব্রাউজারেও খুলে দাও —
+                   ইউজার অ্যাড দেখবে যে-ব্রাউজারেই হোক, ইনকাম নিশ্চিত; ওভারলে-কাউন্টডাউন তবু চলে,
+                   ফিরে এলে অটো-ভেরিফাই। মালিকের পছন্দের "পিসিতে লোড-ফেলে ডাইরেক্ট ওপেন"
+                   বিহেভিয়ারটাই এবার Android-মিনি-ব্রাউজারেও */
                 inappAdSt.loadWaitTimer = setTimeout(function() {
                     if (!inappAdSt.active || inappAdSt.done || !inappAdSt.loading) return;
+                    if (inappAdSt.mode === 'gate') {
+                        inappAdSt.extFallback = true;
+                        try { tg.openLink(inappAdSt.link); } catch(e) { try { window.open(inappAdSt.link, '_blank'); } catch(e2) {} }
+                        try { showPulldown('🌐 অ্যাড বাইরের ব্রাউজারেও খোলা হলো — দেখা শেষ করে ফিরে আসুন', 'info'); } catch(e3) {}
+                    }
                     inappAdStartCountdown_();
                 }, 12000);
             }
@@ -8168,9 +8205,10 @@ async def web_ui(request: Request):
                         chip.className = 'done'; btn.className = 'done'; bar.style.width = '0%';
                     } else {
                         /* 🆕 মালিকের নির্দেশ (রেফারেন্স-স্ক্রিনশট): কাউন্টডাউন-লেখাটা ইংলিশে —
-                           "Close in Xs" (আগে Close in, পরে সেকেন্ড) — ইউনিক সুন্দর দেখায় */
+                           "Close in Xs" (আগে Close in, পরে সেকেন্ড) — ইউনিক সুন্দর দেখায়;
+                           🌐 ২৭শ রাউন্ড: ফ্রেমে লোড-ফেলে বাইরের ব্রাউজারে ফলব্যাক হলে 🌐 ব্যাজ */
                         const s = Math.max(0, Math.ceil(remainMs / 1000));
-                        chip.innerHTML = 'Close in ' + s + 's';
+                        chip.innerHTML = (inappAdSt.extFallback ? '🌐 ' : '') + 'Close in ' + s + 's';
                         chip.className = ''; btn.className = '';
                         bar.style.width = Math.max(0, Math.min(100, (remainMs / (inappAdSt.wait * 1000)) * 100)) + '%';
                     }
@@ -8183,6 +8221,7 @@ async def web_ui(request: Request):
                 try { if (inappAdSt.loadWaitTimer) { clearTimeout(inappAdSt.loadWaitTimer); inappAdSt.loadWaitTimer = null; } if (inappAdSt.retryTimer) { clearTimeout(inappAdSt.retryTimer); inappAdSt.retryTimer = null; } } catch(e) {}
                 try { const fr = document.getElementById('inappAdFrame'); if (inappAdSt._onload) { fr.removeEventListener('load', inappAdSt._onload); inappAdSt._onload = null; } } catch(e2) {}
                 inappAdSt.loading = false;
+                inappAdSt.extFallback = false;  /* 🌐 ২৭শ রাউন্ড: নতুন সেশনে ফলব্যাক-ফ্ল্যাগ ফ্রেশ */
                 try {
                     document.getElementById('inappAdBrowser').style.display = 'none';
                     document.getElementById('inappAdFrame').src = 'about:blank';
@@ -11491,7 +11530,9 @@ async def web_monetag_ads(d: dict = Body(...)):
                 if v.startswith(("http://", "https://")): links.append(v)
         return {"ok": True, "enabled": bool(cfg.get("enabled")), "codes": codes, "links": links,
                 "direct_enabled": bool(await get_setting("direct_ads_enabled", True)),
-                "open_mode": str(await get_setting("ad_link_open_mode", "auto"))}
+                "open_mode": str(await get_setting("ad_link_open_mode", "auto")),
+                # 🔴 ২৭শ রাউন্ড: ১৮+ অ্যাডের নিজস্ব সুইচ (auto = মিনি-ব্রাউজার সিস্টেমে, external = ডিফল্ট ব্রাউজারে)
+                "adult_open_mode": str(await get_setting("adult_open_mode", "auto"))}
     except Exception as e:
         print(f"monetag ads error: {e}"); return {"ok": False}
 
@@ -11584,7 +11625,9 @@ async def admin_monetag_get(auth: bool = Depends(verify_admin)):
         for r in rows: diag[str(r["_id"])] = int(r.get("n") or 0)
     except Exception:
         diag = {}
-    return {"ok": True, **cfg, "open_mode": str(await get_setting("ad_link_open_mode", "auto")), "diag": diag}
+    return {"ok": True, **cfg, "open_mode": str(await get_setting("ad_link_open_mode", "auto")),
+            # 🔴 ২৭শ রাউন্ড: ১৮+ অ্যাডের নিজস্ব সুইচ-স্টেটও প্যানেলে যায়
+            "adult_open_mode": str(await get_setting("adult_open_mode", "auto")), "diag": diag}
 
 @app.post("/api/admin/monetag")
 async def admin_monetag(d: MonetagModel, auth: bool = Depends(verify_admin)):
@@ -11609,9 +11652,17 @@ async def admin_monetag(d: MonetagModel, auth: bool = Depends(verify_admin)):
             v = (d.value or "").strip()
             if v not in ("auto", "inapp", "external"): return {"ok": False, "msg": "bad_mode"}
             await db.settings.update_one({"id": "ad_link_open_mode"}, {"$set": {"value": v}}, upsert=True)
+        elif d.action == "set_adult_open_mode":
+            # 🔴 ২৭শ রাউন্ড (মালিকের হুকুম): ১৮+ অ্যাডের নিজস্ব ON/OFF সুইচ —
+            # "auto" (ON) = মিনি-ব্রাউজার সিস্টেমে (ডিভাইস বুঝে: Android ভেতরে, iPhone/Mac/পিসি বাইরে);
+            # "external" (OFF) = সরাসরি ডিফল্ট ব্রাউজারে; "inapp" = জবরদস্তি ভেতরে (ভবিষ্যতের অপশন)
+            v = (d.value or "").strip()
+            if v not in ("auto", "inapp", "external"): return {"ok": False, "msg": "bad_mode"}
+            await db.settings.update_one({"id": "adult_open_mode"}, {"$set": {"value": v}}, upsert=True)
         else: return {"ok": False, "msg": "bad_action"}
         cfg = await monetag_get_cfg()
-        return {"ok": True, **cfg, "open_mode": str(await get_setting("ad_link_open_mode", "auto"))}
+        return {"ok": True, **cfg, "open_mode": str(await get_setting("ad_link_open_mode", "auto")),
+                "adult_open_mode": str(await get_setting("adult_open_mode", "auto"))}
     except Exception as e:
         return {"ok": False, "msg": str(e)}
 
