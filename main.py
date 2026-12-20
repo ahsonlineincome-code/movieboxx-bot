@@ -3671,6 +3671,7 @@ async def admin_panel_ui(request: Request, auth: bool = Depends(verify_admin)):
                 <button class="tab-btn" data-tab="movies" onclick="showTab('movies', this)"><i class="fa-solid fa-film"></i> মুভি</button>
                 <button class="tab-btn" data-tab="requests" onclick="showTab('requests', this)"><i class="fa-solid fa-envelope-open-text"></i> রিকোয়েস্ট</button>
                 <button class="tab-btn" data-tab="broadcast" onclick="showTab('broadcast', this)"><i class="fa-solid fa-bullhorn"></i> ব্রডকাস্ট</button>
+                <button class="tab-btn" data-tab="colors" onclick="showTab('colors', this)"><i class="fa-solid fa-palette"></i> কালার</button>
             </div>
         </div>
         <main>
@@ -4148,6 +4149,130 @@ async def admin_panel_ui(request: Request, auth: bool = Depends(verify_admin)):
                 <div class="tbl-wrap"><table><thead><tr><th>সময়</th><th>ধরন</th><th>কনটেন্ট</th><th>পৌঁছেছে / ব্যর্থ</th><th>অ্যাকশন</th></tr></thead>
                 <tbody id="bcastTableBody"><tr><td colspan="5" class="empty">লোড হচ্ছে...</td></tr></tbody></table></div>
             </section>
+
+            <!-- ═══════════════ 🎨 কালার কাস্টমাইজ (মালিকের নতুন নির্দেশ) ═══════════════
+                 মিনি-অ্যাপের প্রত্যেকটা জিনিসের রং এখানে কালার-কোড দিয়ে বদলানো যায় — প্রতিটার পাশে
+                 "সেভ" (বটে সাথে সাথে চেঞ্জ) + "ডিফল্ট" (বর্তমান বটের রং = ডিফল্ট, হুবহু আগেরটা ফিরে আসে)। -->
+            <section id="sec-colors" class="sec">
+                <h2 class="sec-title"><i class="fa-solid fa-palette"></i> কালার কাস্টমাইজ — মিনি-অ্যাপের প্রত্যেকটা জিনিসের রং আপনার হাতে</h2>
+                <div class="note" style="margin-bottom:14px;">🎨 <b>যেভাবে কাজ করে:</b> যে-জিনিসের রং বদলাতে চান তার ঘরে <b>কালার-কোড</b> লিখুন (যেমন <code style="color:var(--sky)">#ff0000</code>) বা পাশের ছোট রঙের বাক্স থেকে বেছে নিন → <b>সেভ</b> চাপুন — মিনি-অ্যাপে সাথে সাথেই রং বদলে যাবে। ভুল রং বসালে ওই সারির <b>ডিফল্ট</b> চাপুন — বটের বর্তমান (আগের) রংই হুবহু ফিরে আসবে। সব একসাথে আগের অবস্থায় নিতে নিচের <b>"সব কালার ডিফল্টে ফিরিয়ে দিন"</b> বাটন।</div>
+                <style>
+                    .color-row { display:flex; align-items:center; gap:10px; padding:10px 12px; background:var(--card2); border:1px solid var(--line); border-radius:12px; margin-bottom:8px; flex-wrap:wrap; }
+                    .color-row .cr-label { flex:1; min-width:180px; font-size:13px; font-weight:700; color:var(--txt); }
+                    .color-row .cr-swatch { width:30px; height:30px; border-radius:9px; border:2px solid rgba(255,255,255,.25); flex-shrink:0; box-shadow:0 2px 8px rgba(0,0,0,.4); }
+                    .color-row input[type=color] { width:38px; height:34px; border:none; background:none; cursor:pointer; padding:0; }
+                    .color-row input[type=text] { width:118px; font-family:Consolas,monospace; font-size:12.5px; padding:8px 10px; }
+                    .color-group { background:var(--card); border:1px solid var(--line); border-radius:16px; padding:14px 16px; margin-bottom:14px; }
+                    .color-group h3 { font-size:13px; color:#fff; margin-bottom:10px; display:flex; align-items:center; gap:8px; }
+                    .color-group h3 span.cg-cnt { font-size:10.5px; color:var(--mut); font-weight:700; margin-left:auto; }
+                    .cr-def { font-size:10px; color:var(--mut); font-weight:700; margin-top:2px; }
+                </style>
+                <div id="themeColorGroups"><div class="empty">লোড হচ্ছে...</div></div>
+                <div class="row" style="margin-top:6px;">
+                    <button class="btn btn-del" onclick="themeResetAll()"><i class="fa-solid fa-rotate-left"></i> সব কালার ডিফল্টে ফিরিয়ে দিন</button>
+                    <button class="btn btn-ghost" onclick="loadThemeColors()"><i class="fa-solid fa-rotate"></i> রিফ্রেশ</button>
+                </div>
+                <div class="note" style="margin-top:12px;">💡 <b>কালার-কোড কোথায় পাবেন?</b> Google-এ "color picker" লিখলেই যেকোনো রং বেছে কোড কপি করা যায়। ৩-অক্ষরের ছোট কোডও চলে (যেমন <code style="color:var(--sky)">#f00</code> = লাল)। সেভ করার পর ইউজারের অ্যাপে রং আসতে সাধারণত ১ মিনিটের মতো লাগে (অ্যাপ আবার খুললেই নতুন রং)।</div>
+                <script>
+                    /* ═══ 🎨 কালার-কাস্টমাইজ JS — গ্রুপ/ডিফল্ট কনফিগ Python-এর THEME_COLOR_DEFAULTS-এর সেম ═══ */
+                    const THEME_GROUPS = [
+                        {name:'🎬 ওয়েলকাম স্ক্রিন (অ্যাপ খুললে যে অ্যানিমেশন আসে)', keys:[
+                            {k:'welcome_brand', l:"'Movie Box' বড় লেখা (অ্যানিমেটেড)", d:'#A78BFA'},
+                            {k:'welcome_sub', l:"'মুভি বক্স জগতে স্বাগতম' লেখা", d:'#CBD5E1'}]},
+                        {name:'🏠 হোম ও ক্যাটাগরি', keys:[
+                            {k:'cat_active', l:'ক্যাটাগরি সিলেক্ট-চিপ (যেটা চাপা হয়ে আছে)', d:'#8B5CF6'},
+                            {k:'cat_border', l:'ক্যাটাগরি চিপের বর্ডার', d:'#A78BFA'},
+                            {k:'cat_text', l:'ক্যাটাগরি চিপের লেখা', d:'#E2E8F0'},
+                            {k:'nav_active', l:'নিচের নেভ-বারের সিলেক্ট-আইকন', d:'#22D3EE'}]},
+                        {name:'🎞 মুভি কার্ড (হোম + ক্যাটাগরি + Recently Added)', keys:[
+                            {k:'title', l:'মুভির টাইটেল (কার্ডের নিচের লেখা)', d:'#F8FAFC'},
+                            {k:'date_text', l:"'কতক্ষণ আগে • তারিখ' লেখা (যেমন 2 days ago)", d:'#A5B4FC'},
+                            {k:'view_icon', l:'👁 ভিউ আইকন + সংখ্যা (কার্ডে)', d:'#f59e0b'},
+                            {k:'like_icon', l:'❤️ লাইক আইকন + সংখ্যা (কার্ডে)', d:'#f59e0b'},
+                            {k:'dub_badge', l:"পোস্টারের 'Hindi Dubbed' ব্যাজ", d:'#F1EFFB'},
+                            {k:'quality_pill', l:'কোয়ালিটি পিল লেখা (480p/720p/1080p)', d:'#FFFFFF'},
+                            {k:'new_badge', l:"নতুন আপলোডের 'NEW' ব্যাজ", d:'#f59e0b'}]},
+                        {name:'📰 সেকশন হেডার', keys:[
+                            {k:'recently_head', l:"'Recently Added' হেডার লেখা", d:'#FFFFFF'},
+                            {k:'recently_icon', l:"'Recently Added' হেডার আইকন", d:'#ff4b2b'},
+                            {k:'trending_head', l:'ট্রেন্ডিং হেডার লেখা', d:'#FBD38D'},
+                            {k:'trending_icon', l:'ট্রেন্ডিং হেডার আইকন', d:'#F59E0B'}]},
+                        {name:'📅 আপকামিং ফিচার', keys:[
+                            {k:'upcoming_head', l:"'আপকামিং মুভি' হেডার লেখা", d:'#22D3EE'},
+                            {k:'upcoming_btn', l:'আপকামিং Alert বাটন', d:'#22D3EE'}]},
+                        {name:'❤️ ডিটেইল পেজ — লাইক + ভিউ + শেয়ার বক্স', keys:[
+                            {k:'detail_like', l:'❤️ লাইক চিপ', d:'#f87171'},
+                            {k:'detail_view', l:'👁 ভিউ চিপ', d:'#f59e0b'},
+                            {k:'detail_share', l:'🔗 শেয়ার চিপ', d:'#4ade80'}]},
+                        {name:'🔘 বাটন ও হেডার', keys:[
+                            {k:'watch_btn', l:"পিন-স্লাইডারের 'Watch' বাটন", d:'#8B5CF6'},
+                            {k:'request_btn', l:"হেডারের 'Request' বাটন", d:'#8B5CF6'},
+                            {k:'logo', l:"হেডারের 'Movie Box' লোগো", d:'#A78BFA'}]}
+                    ];
+                    let themeCur = {};
+                    const _hexOk = (v) => /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test((v || '').trim());
+                    async function loadThemeColors() {
+                        try {
+                            const res = await fetch('/api/admin/theme-colors'); const d = await res.json();
+                            if (!d.ok) { showToast('কালার-লিস্ট আনা গেল না', false); return; }
+                            themeCur = d.colors || {};
+                            const wrap = document.getElementById('themeColorGroups');
+                            wrap.innerHTML = THEME_GROUPS.map(g => {
+                                const rows = g.keys.map(it => {
+                                    const cur = themeCur[it.k] || it.d;
+                                    const changed = (themeCur[it.k] && themeCur[it.k].toLowerCase() !== it.d.toLowerCase());
+                                    return `<div class="color-row" data-key="${it.k}">
+                                        <span class="cr-swatch" id="sw-${it.k}" style="background:${cur}"></span>
+                                        <div class="cr-label">${it.l}<div class="cr-def">ডিফল্ট: ${it.d}${changed ? ' • এখন বদলানো আছে: ' + cur : ''}</div></div>
+                                        <input type="color" id="cp-${it.k}" value="${cur}" oninput="document.getElementById('tx-${it.k}').value=this.value">
+                                        <input type="text" id="tx-${it.k}" value="${cur}" oninput="document.getElementById('cp-${it.k}').value=/^#[0-9a-fA-F]{6}$/.test(this.value)?this.value:document.getElementById('cp-${it.k}').value">
+                                        <button class="btn btn-grad btn-mini" onclick="themeSave('${it.k}')">সেভ</button>
+                                        <button class="btn btn-ghost btn-mini" onclick="themeReset('${it.k}')">ডিফল্ট</button>
+                                    </div>`;
+                                }).join('');
+                                return `<div class="color-group"><h3>${g.name}<span class="cg-cnt">${g.keys.length}টি রং</span></h3>${rows}</div>`;
+                            }).join('');
+                        } catch(e) { showToast('কালার-লিস্ট আনা গেল না', false); }
+                    }
+                    async function themeSave(key) {
+                        const v = (document.getElementById('tx-' + key).value || '').trim();
+                        if (!_hexOk(v)) { showToast('⚠️ ভুল কালার-কোড! যেমন: #ff0000', false); return; }
+                        try {
+                            const res = await fetch('/api/admin/theme-colors', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({colors:{[key]: v}}) });
+                            const d = await res.json();
+                            if (d.ok) {
+                                themeCur = d.colors || {};
+                                const sw = document.getElementById('sw-' + key); if (sw) sw.style.background = v;
+                                showToast('✅ কালার সেভ হয়েছে — ইউজারের অ্যাপে সাথে সাথেই বদলে যাবে!', true);
+                            } else showToast('সেভ হয়নি — আবার চেষ্টা করুন', false);
+                        } catch(e) { showToast('সেভ হয়নি — নেটওয়ার্ক চেক করুন', false); }
+                    }
+                    async function themeReset(key) {
+                        const item = THEME_GROUPS.flatMap(g => g.keys).find(i => i.k === key);
+                        if (!item) return;
+                        try {
+                            const res = await fetch('/api/admin/theme-colors', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({colors:{[key]: item.d}}) });
+                            const d = await res.json();
+                            if (d.ok) {
+                                themeCur = d.colors || {};
+                                const sw = document.getElementById('sw-' + key); if (sw) sw.style.background = item.d;
+                                const cp = document.getElementById('cp-' + key); if (cp) cp.value = item.d;
+                                const tx = document.getElementById('tx-' + key); if (tx) tx.value = item.d;
+                                showToast('↩️ ডিফল্টে ফিরে গেছে — বটের আগের রংই চলবে', true);
+                            } else showToast('রিসেট হয়নি', false);
+                        } catch(e) { showToast('রিসেট হয়নি — নেটওয়ার্ক চেক করুন', false); }
+                    }
+                    async function themeResetAll() {
+                        if (!confirm('সব কালার ডিফল্টে (বটের বর্তমান রং) ফিরিয়ে দেওয়া হবে — নিশ্চিত?')) return;
+                        try {
+                            const res = await fetch('/api/admin/theme-colors', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({reset_all:true}) });
+                            const d = await res.json();
+                            if (d.ok) { themeCur = {}; loadThemeColors(); showToast('↩️ সব কালার ডিফল্টে ফিরে গেছে', true); }
+                            else showToast('রিসেট হয়নি', false);
+                        } catch(e) { showToast('রিসেট হয়নি — নেটওয়ার্ক চেক করুন', false); }
+                    }
+                </script>
+            </section>
         </main>
 
         <!-- Edit Modal — 🛠 মালিকের নতুন নির্দেশ: মোডালের ভেতরটা এখন স্ক্রলযোগ্য বক্স (টেনে উপরে-নিচে যাওয়া যায়),
@@ -4222,6 +4347,7 @@ async def admin_panel_ui(request: Request, auth: bool = Depends(verify_admin)):
                 if (name === 'vip') loadVipPlans();  // 👑 VIP ট্যাব খুললেই প্ল্যানের দাম লোড (মালিকের নতুন সেকশন)
                 if (name === 'coins') { loadCoins(); if (!coinsTickTimer) coinsTickTimer = setInterval(loadCoins, 60000); }  // 🆕 কয়েন ট্যাব: ৬০ সেকেন্ডে অটো-রিফ্রেশ
                 else { if (coinsTickTimer) { clearInterval(coinsTickTimer); coinsTickTimer = null; } }
+                if (name === 'colors') loadThemeColors();  // 🎨 কালার ট্যাব খুললেই সেভ করা রংগুলো লোড (মালিকের নতুন নির্দেশ)
             }
 
             /* ═══ 🛠 ম্যানেজমেন্ট — ইউজার-অ্যাক্টিভিটি রেকর্ড (মালিকের নতুন নির্দেশ) ═══
@@ -5226,6 +5352,42 @@ async def set_display_settings(d: dict = Body(...), auth: bool = Depends(verify_
         await db.settings.update_one({"id": "auto_flip_on_new"}, {"$set": {"value": bool(d["auto_flip_on_new"])}}, upsert=True)
     return {"ok": True}
 
+# 🎨 কালার-কাস্টমাইজ API (অ্যাডমিন প্যানেলের "কালার" ট্যাব — মালিকের নতুন নির্দেশ):
+# GET = বর্তমান রং (ডিফল্ট+ওভাররাইড মিলিয়ে); POST = রং সেভ/ডিফল্টে ফেরানো।
+# ডিফল্ট-মান সেভ করলে ওভাররাইড থেকে মুছে যায় → বিল্ট-ইন রংই (হুবহু আগেরটা) চলে।
+@app.get("/api/admin/theme-colors")
+async def get_theme_colors_api(auth: bool = Depends(verify_admin)):
+    ov = await get_theme_colors()
+    return {"ok": True, "colors": ov,
+            "defaults": {k: v["default"] for k, v in THEME_COLOR_DEFAULTS.items()},
+            "groups": THEME_COLOR_GROUPS}
+
+@app.post("/api/admin/theme-colors")
+async def set_theme_colors_api(d: dict = Body(...), auth: bool = Depends(verify_admin)):
+    if d.get("reset_all"):
+        # ↩️ সব ডিফল্টে ফিরিয়ে দিন — ওভাররাইড-ডক খালি; এরপর বিল্ট-ইন ডিফল্টই পুরো অ্যাপে চলে
+        await db.settings.update_one({"id": "theme_colors"},
+                                     {"$set": {"colors": {}, "updated_at": datetime.datetime.utcnow()}}, upsert=True)
+        return {"ok": True, "colors": {}}
+    doc = await db.settings.find_one({"id": "theme_colors"})
+    cur = dict(doc.get("colors") or {}) if doc else {}
+    saved, rejected = 0, 0
+    for k, v in (d.get("colors") or {}).items():
+        if k not in THEME_COLOR_DEFAULTS:
+            continue
+        n = _hex_norm(v)
+        if not n:
+            rejected += 1
+            continue
+        if n == THEME_COLOR_DEFAULTS[k]["default"].lower():
+            cur.pop(k, None)  # ডিফল্ট-মান = ওভাররাইড মুছে দেওয়া (আগের রং হুবহু ফিরে আসে)
+        else:
+            cur[k] = n
+        saved += 1
+    await db.settings.update_one({"id": "theme_colors"},
+                                 {"$set": {"colors": cur, "updated_at": datetime.datetime.utcnow()}}, upsert=True)
+    return {"ok": True, "colors": cur, "saved": saved, "rejected": rejected}
+
 # ==========================================
 # 🎬 সিরিজ পেজিনেশন + 🏷️ সিরিজ ট্যাগ (নতুন ফিচার — আগের সব কমান্ড অক্ষত)
 # ==========================================
@@ -5690,6 +5852,179 @@ async def stale_callback_catchall(c: types.CallbackQuery):
     try:
         await c.answer("⚠️ এই বাটনটি এখন আর কাজ করছে না (প্রসেস বদলে গেছে বা বট রিস্টার্ট হয়েছে)। নতুন করে শুরু করতে /start দিন।", show_alert=True)
     except Exception: pass
+
+# ==========================================
+# 🎨 8.5 থিম-কালার কাস্টমাইজ (অ্যাডমিন প্যানেলের "কালার" ট্যাব — মালিকের নতুন নির্দেশ):
+#   মিনি-অ্যাপের প্রত্যেকটা জিনিসের রং প্যানেল থেকে কালার-কোড দিয়ে বদলানো যায় —
+#   প্রতিটার পাশে "সেভ" + "ডিফল্ট" বাটন। ডিফল্ট = বটের **বর্তমান** রং (এই কোডে যেটা আছে);
+#   মালিক ভুল রং দিলে "ডিফল্ট" চাপলেই হুবহু আগের রং ফিরে আসে।
+#   • স্টোরেজ: db.settings → {"id": "theme_colors", "colors": {key: "#hex"}} — শুধু বদলানো
+#     কী-গুলোই জমে; ডিফল্টে ফিরালে ওই কী-টা ওভাররাইড-লিস্ট থেকে মুছে যায় → বিল্ট-ইন রংই চলে।
+#   • অ্যাপ্লাই ২ ভাবে: (১) পেজ-সার্ভের সময় <style> ঢোকানো (ETag-এর আগে → ক্যাশ অটো-ভাঙে),
+#     (২) /api/settings/public-এ রানটাইম জুড়ে দেওয়া — ক্যাশড পেজেও ৫ মিনিটের মাথায় রং বদলায়।
+# ==========================================
+THEME_COLOR_GROUPS = [
+    {"name": "ওয়েলকাম স্ক্রিন (অ্যাপ খুললে যে অ্যানিমেশন আসে)", "icon": "🎬", "keys": ["welcome_brand", "welcome_sub"]},
+    {"name": "হোম ও ক্যাটাগরি", "icon": "🏠", "keys": ["cat_active", "cat_border", "cat_text", "nav_active"]},
+    {"name": "মুভি কার্ড (হোম + ক্যাটাগরি + Recently Added)", "icon": "🎞", "keys": ["title", "date_text", "view_icon", "like_icon", "dub_badge", "quality_pill", "new_badge"]},
+    {"name": "সেকশন হেডার", "icon": "📰", "keys": ["recently_head", "recently_icon", "trending_head", "trending_icon"]},
+    {"name": "আপকামিং ফিচার", "icon": "📅", "keys": ["upcoming_head", "upcoming_btn"]},
+    {"name": "ডিটেইল পেজ — ❤️ লাইক + 👁 ভিউ + 🔗 শেয়ার বক্স", "icon": "❤️", "keys": ["detail_like", "detail_view", "detail_share"]},
+    {"name": "বাটন ও হেডার", "icon": "🔘", "keys": ["watch_btn", "request_btn", "logo"]},
+]
+
+# ডিফল্ট = বটের বর্তমান কালার (কোডে যেটা আছে — মালিক: "বর্তমানে যে কালারটা আছে ওইটা ডিফল্ট হিসেবে দিবা")
+THEME_COLOR_DEFAULTS = {
+    "welcome_brand": {"label": "'Movie Box' বড় লেখা (অ্যানিমেটেড)", "default": "#A78BFA"},
+    "welcome_sub":   {"label": "'মুভি বক্স জগতে স্বাগতম' লেখা", "default": "#CBD5E1"},
+    "cat_active":    {"label": "ক্যাটাগরি সিলেক্ট-চিপ (যেটা চাপা হয়ে আছে)", "default": "#8B5CF6"},
+    "cat_border":    {"label": "ক্যাটাগরি চিপের বর্ডার", "default": "#A78BFA"},
+    "cat_text":      {"label": "ক্যাটাগরি চিপের লেখা", "default": "#E2E8F0"},
+    "nav_active":    {"label": "নিচের নেভ-বারের সিলেক্ট-আইকন", "default": "#22D3EE"},
+    "title":         {"label": "মুভির টাইটেল (কার্ডের নিচের লেখা)", "default": "#F8FAFC"},
+    "date_text":     {"label": "'কতক্ষণ আগে • তারিখ' লেখা (যেমন 2 days ago)", "default": "#A5B4FC"},
+    "view_icon":     {"label": "👁 ভিউ আইকন + সংখ্যা (কার্ডে)", "default": "#f59e0b"},
+    "like_icon":     {"label": "❤️ লাইক আইকন + সংখ্যা (কার্ডে)", "default": "#f59e0b"},
+    "dub_badge":     {"label": "পোস্টারের 'Hindi Dubbed' ব্যাজ", "default": "#F1EFFB"},
+    "quality_pill":  {"label": "কোয়ালিটি পিল লেখা (480p/720p/1080p)", "default": "#FFFFFF"},
+    "new_badge":     {"label": "নতুন আপলোডের 'NEW' ব্যাজ", "default": "#f59e0b"},
+    "recently_head": {"label": "'Recently Added' হেডার লেখা", "default": "#FFFFFF"},
+    "recently_icon": {"label": "'Recently Added' হেডার আইকন", "default": "#ff4b2b"},
+    "trending_head": {"label": "ট্রেন্ডিং হেডার লেখা", "default": "#FBD38D"},
+    "trending_icon": {"label": "ট্রেন্ডিং হেডার আইকন", "default": "#F59E0B"},
+    "upcoming_head": {"label": "'আপকামিং মুভি' হেডার লেখা", "default": "#22D3EE"},
+    "upcoming_btn":  {"label": "আপকামিং Alert বাটন", "default": "#22D3EE"},
+    "detail_like":   {"label": "ডিটেইল পেজে ❤️ লাইক চিপ", "default": "#f87171"},
+    "detail_view":   {"label": "ডিটেইল পেজে 👁 ভিউ চিপ", "default": "#f59e0b"},
+    "detail_share":  {"label": "ডিটেইল পেজে 🔗 শেয়ার চিপ", "default": "#4ade80"},
+    "watch_btn":     {"label": "পিন-স্লাইডারের 'Watch' বাটন", "default": "#8B5CF6"},
+    "request_btn":   {"label": "হেডারের 'Request' বাটন", "default": "#8B5CF6"},
+    "logo":          {"label": "হেডারের 'Movie Box' লোগো", "default": "#A78BFA"},
+}
+
+def _hex_norm(v):
+    """🎨 কালার-কোড নরমালাইজ: #RGB/#RRGGBB গ্রহণ → ছোট-হাতের #rrggbb; ভুল হলে None।"""
+    try:
+        s = str(v or "").strip()
+        if not s: return None
+        if not s.startswith("#"): s = "#" + s
+        if len(s) == 4:
+            s = "#" + "".join(ch * 2 for ch in s[1:])
+        if len(s) != 7 or any(ch not in "0123456789abcdefABCDEF" for ch in s[1:]):
+            return None
+        return s.lower()
+    except Exception:
+        return None
+
+def _hex_rgb(c):
+    c = _hex_norm(c) or "#000000"
+    return int(c[1:3], 16), int(c[3:5], 16), int(c[5:7], 16)
+
+def _hex_shift(c, factor):
+    """🎨 এক রং-কোড থেকে গ্রেডিয়েন্টের দ্বিতীয় রং: factor<1 = গাঢ়, >1 = হালকা।"""
+    r, g, b = _hex_rgb(c)
+    f = max(0.0, min(2.0, float(factor)))
+    def cl(x):
+        return max(0, min(255, int(round(x * f))))
+    return f"#{cl(r):02x}{cl(g):02x}{cl(b):02x}"
+
+def _hex_luma(c):
+    r, g, b = _hex_rgb(c)
+    return (0.299 * r + 0.587 * g + 0.114 * b) / 255.0
+
+def _hex_text(c):
+    """🎨 রঙের উপর লেখার অটো-কনট্রাস্ট: হালকা রঙে গাঢ় লেখা, গাঢ় রঙে সাদা লেখা।"""
+    return "#0b1220" if _hex_luma(c) > 0.62 else "#ffffff"
+
+async def get_theme_colors():
+    """🎨 ওভাররাইড-ম্যাপ রিডার: {key: '#hex'} — শুধু বদলানো কী-গুলো (ডিফল্ট এখানে নেই)।"""
+    try:
+        d = await db.settings.find_one({"id": "theme_colors"})
+        out = {}
+        for k, v in (d.get("colors") or {}).items() if d else []:
+            n = _hex_norm(v)
+            if n and k in THEME_COLOR_DEFAULTS:
+                out[k] = n
+        return out
+    except Exception as e:
+        print(f"⚠️ theme-color read warning: {e}")
+        return {}
+
+def build_theme_color_css(overrides):
+    """🎨 ওভাররাইড → CSS। শুধু বদলানো কী-গুলোর রুল জেনারেট হয় —
+    ফলে যে-কী ডিফল্টেই আছে সেটা হুবহু আগের মতোই দেখায় (কোনো সাইড-এফেক্ট নেই)।"""
+    ov = {}
+    for k, v in (overrides or {}).items():
+        n = _hex_norm(v)
+        if not n or k not in THEME_COLOR_DEFAULTS:
+            continue
+        if n == THEME_COLOR_DEFAULTS[k]["default"].lower():
+            continue  # ডিফল্ট-সমান মান → রুল জেনারেটই হবে না: বিল্ট-ইন রং (গ্রেডিয়েন্ট/অ্যানিমেশনসহ) হুবহু চলে
+        ov[k] = n  # নরমালাইজড (#00ff00-স্টাইল) — #0f0-জাতীয় ছোট কোডও সঠিকভাবে বসে
+    if not ov:
+        return ""
+    rules = []
+    def dk(k, f=0.62): return _hex_shift(ov[k], f)          # গাঢ়-শেড
+    def lt(k, f=1.38): return _hex_shift(ov[k], f)          # হালকা-শেড
+    def gl(k, a): return _hex_shift(ov[k], 1.0) + a          # অ্যালফা-গ্লো
+    # ── ওয়েলকাম স্ক্রিন ──
+    if "welcome_brand" in ov:
+        rules.append(f".ws-brand{{background-image:linear-gradient(90deg,{ov['welcome_brand']},{lt('welcome_brand')},{ov['welcome_brand']})!important;background-size:400% 100%!important;-webkit-background-clip:text!important;}}")
+    if "welcome_sub" in ov:
+        rules.append(f".ws-bn{{color:{ov['welcome_sub']}!important;}}")
+    # ── হোম ও ক্যাটাগরি ──
+    if "logo" in ov:
+        rules.append(f".logo{{background-image:linear-gradient(45deg,{ov['logo']},{lt('logo')},{dk('logo')})!important;}}")
+    if "cat_active" in ov:
+        rules.append(f".cat-chip.active{{background:linear-gradient(135deg,{ov['cat_active']},{dk('cat_active')})!important;border-color:transparent!important;color:#fff!important;box-shadow:0 4px 16px {gl('cat_active','59')}!important;}}")
+    if "cat_border" in ov:
+        rules.append(f".cat-chip{{border-color:{gl('cat_border','66')}!important;}}")
+    if "cat_text" in ov:
+        rules.append(f".cat-chip{{color:{ov['cat_text']}!important;}}")
+    if "nav_active" in ov:
+        rules.append(f".nav-item.active{{color:{ov['nav_active']}!important;}}")
+    # ── মুভি কার্ড ──
+    if "title" in ov:
+        rules.append(f".movie-title,.mini-title,.detail-title,.spot-title,.hist-title,.upc-title,.sug-title{{color:{ov['title']}!important;}}")
+    if "date_text" in ov:
+        rules.append(f".time-ago,.mini-meta,.hist-meta,.spot-meta{{color:{ov['date_text']}!important;}}")
+    if "view_icon" in ov:
+        rules.append(f".cstat.cs-view{{color:{ov['view_icon']}!important;}}")
+    if "like_icon" in ov:
+        rules.append(f".cstat.cs-like{{color:{ov['like_icon']}!important;}}")
+    if "dub_badge" in ov:
+        rules.append(f".poster-cat:not(.adult){{background:{ov['dub_badge']}!important;color:{_hex_text(ov['dub_badge'])}!important;border-color:{gl('dub_badge','99')}!important;}}")
+    if "quality_pill" in ov:
+        rules.append(f".quality-pills,.mini-pills{{color:{ov['quality_pill']}!important;}}")
+    if "new_badge" in ov:
+        rules.append(f".mini-new{{background:linear-gradient(135deg,{ov['new_badge']},{dk('new_badge')})!important;}}")
+    # ── সেকশন হেডার ──
+    if "recently_head" in ov:
+        rules.append(f"#recentlyHeaderText{{color:{ov['recently_head']}!important;}}")
+    if "recently_icon" in ov:
+        rules.append(f"#recentlyHeaderIcon{{color:{ov['recently_icon']}!important;}}")
+    if "trending_head" in ov:
+        rules.append(f".trending-section-wrapper .section-header{{color:{ov['trending_head']}!important;}}")
+    if "trending_icon" in ov:
+        rules.append(f".trending-section-wrapper .section-header i{{color:{ov['trending_icon']}!important;}}")
+    # ── আপকামিং ──
+    if "upcoming_head" in ov:
+        rules.append(f".upc-head-txt{{background-image:linear-gradient(90deg,{ov['upcoming_head']},{dk('upcoming_head')})!important;}}")
+    if "upcoming_btn" in ov:
+        rules.append(f".upc-alert-btn,.upc-alert{{background-image:linear-gradient(90deg,{ov['upcoming_btn']},{dk('upcoming_btn')})!important;color:{_hex_text(ov['upcoming_btn'])}!important;}}")
+    # ── ডিটেইল চিপ (liked-অবস্থা অক্ষত রাখা হয়েছে — লাইক দিলে লাল গ্রেডিয়েন্টই থাকবে) ──
+    if "detail_like" in ov:
+        rules.append(f".dvs-like{{color:{ov['detail_like']}!important;border-color:{gl('detail_like','80')}!important;}}.dvs-like b{{color:{ov['detail_like']}!important;}}.dvs-like.liked{{color:#fff!important;background:linear-gradient(45deg,#ef4444,#b91c1c)!important;border-color:#ef4444!important;}}.dvs-like.liked b{{color:#fff!important;}}")
+    if "detail_view" in ov:
+        rules.append(f".dvs-view{{color:{ov['detail_view']}!important;border-color:{gl('detail_view','8c')}!important;}}.dvs-view b{{color:{ov['detail_view']}!important;}}")
+    if "detail_share" in ov:
+        rules.append(f".dvs-share{{color:{ov['detail_share']}!important;border-color:{gl('detail_share','80')}!important;}}")
+    # ── বাটন ──
+    if "watch_btn" in ov:
+        rules.append(f".spot-watch{{background-image:linear-gradient(135deg,{ov['watch_btn']},{dk('watch_btn')})!important;box-shadow:0 5px 14px {gl('watch_btn','42')}!important;}}")
+    if "request_btn" in ov:
+        rules.append(f".hdr-request-btn{{background-image:linear-gradient(135deg,{ov['request_btn']},{dk('request_btn')})!important;box-shadow:0 4px 14px {gl('request_btn','45')}!important;}}")
+    return " ".join(r for r in rules if r)
 
 # ==========================================
 # 9. Main Web App UI
@@ -6605,6 +6940,7 @@ async def web_ui(request: Request):
             .mcr-loading { text-align: center; color: #64748B; padding: 22px 0; font-size: 12px; font-weight: 600; }
 
         </style>
+        <!--__THEME_COLOR_CSS__-->  <!-- 🎨 অ্যাডমিন-প্যানেলের "কালার" ট্যাবের ওভাররাইড-CSS এখানেই ঢোকে (সব CSS-এর পরে → রং জিতে যায়) -->
     </head>
     <body>
         <div id="welcomeScreen"><div class="ws-brand">Movie Box</div><div class="ws-bn">মুভি বক্স জগতে স্বাগতম</div><div class="ws-spinner"></div></div>
@@ -6699,7 +7035,7 @@ async def web_ui(request: Request):
             <div id="tmdb-upcoming-root" style="font-family: 'Inter', system-ui, sans-serif; color: #fff; padding: 6px 4px 14px 4px; box-sizing: border-box; width: 100%; position: relative;">
               <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 9px; padding: 0 4px;">
                 <div style="display: flex; align-items: center; gap: 6px;">
-                  <span style="font-size: 13px; font-weight: 800; background: linear-gradient(90deg, #22D3EE, #818CF8); -webkit-background-clip: text; -webkit-text-fill-color: transparent;">🔥 আপকামিং মুভি</span>
+                  <span class="upc-head-txt" style="font-size: 13px; font-weight: 800; background: linear-gradient(90deg, #22D3EE, #818CF8); -webkit-background-clip: text; -webkit-text-fill-color: transparent;">🔥 আপকামিং মুভি</span>
                 </div>
                 <button onclick="event.stopPropagation(); openUpcModal()" style="font-size: 10px; font-weight: 800; color: #67E8F9; background: rgba(34, 211, 238, 0.12); padding: 4px 10px; border-radius: 99px; border: 1px solid rgba(34, 211, 238, 0.4); cursor: pointer; white-space: nowrap; font-family: 'Inter', sans-serif;">ক্লিক করে বিস্তারিত দেখুন →</button>
               </div>
@@ -7730,7 +8066,7 @@ async def web_ui(request: Request):
                             <div class="mini-rank">#${rank}</div>
                             <div class="mini-title">${m.title}</div>
                             ${tpills ? `<div class="mini-pills"><i class="fa-solid fa-film"></i> ${tpills}</div>` : ''}
-                            <div class="mini-meta"><span class="cstat"><i class="fa-solid fa-eye"></i> ${m.views || 0}</span>${m.likes ? ' <span class="cstat"><i class="fa-solid fa-heart"></i> ' + fmtCount(m.likes) + '</span>' : ''}${timeAgo(m.created_at) ? ' • ' + timeAgo(m.created_at) : ''}</div>
+                            <div class="mini-meta"><span class="cstat cs-view"><i class="fa-solid fa-eye"></i> ${m.views || 0}</span>${m.likes ? ' <span class="cstat cs-like"><i class="fa-solid fa-heart"></i> ' + fmtCount(m.likes) + '</span>' : ''}${timeAgo(m.created_at) ? ' • ' + timeAgo(m.created_at) : ''}</div>
                         </div>
                         `;
                     }).join('');
@@ -7916,8 +8252,8 @@ async def web_ui(request: Request):
                 // (ভিউ = পোস্টার/পোস্ট খুললেই কাউন্ট হয় — openDetail-এ countView আগে থেকেই আছে)
                 let agoTxt = timeAgo(m.created_at);
                 let dateTxt = bnFullDate(m.created_at);
-                let cardStats = '<span class="cstat"><i class="fa-solid fa-eye"></i> ' + (m.views || 0) + '</span>' +
-                    '<span class="cstat"><i class="fa-solid fa-heart"></i> ' + fmtCount(m.likes || 0) + '</span>';
+                let cardStats = '<span class="cstat cs-view"><i class="fa-solid fa-eye"></i> ' + (m.views || 0) + '</span>' +
+                    '<span class="cstat cs-like"><i class="fa-solid fa-heart"></i> ' + fmtCount(m.likes || 0) + '</span>';
                 let cardRight = [agoTxt, dateTxt].filter(Boolean).join(' • ');
 
     return `<div class="movie-card" ${clickAction}>
@@ -8252,8 +8588,8 @@ async def web_ui(request: Request):
                    "কত-মিনিট-আগে • তারিখ" আগের কালারে (.time-ago) ডানে */
                 let agoTxt = timeAgo(m.created_at);
                 let dateTxt = bnFullDate(m.created_at);
-                let mStats = '<span class="cstat"><i class="fa-solid fa-eye"></i> ' + fmtCount(m.views || 0) + '</span>' +
-                    '<span class="cstat"><i class="fa-solid fa-heart"></i> ' + fmtCount(m.likes || 0) + '</span>';
+                let mStats = '<span class="cstat cs-view"><i class="fa-solid fa-eye"></i> ' + fmtCount(m.views || 0) + '</span>' +
+                    '<span class="cstat cs-like"><i class="fa-solid fa-heart"></i> ' + fmtCount(m.likes || 0) + '</span>';
                 let mRight = [agoTxt, dateTxt].filter(Boolean).join(' • ');
                 return '<div class="movie-card" onclick="openMoreMovie(' + i + ')">' +
                     '<div style="position: relative; flex-shrink: 0;">' +
@@ -9967,8 +10303,8 @@ async def web_ui(request: Request):
                     const metaBits = [];
                     if (catList.length) metaBits.push(escHtml(catList[0]));
                     /* 🆕 ২৩শ রাউন্ড: 👁+❤️ BD Viral-এর কমলায় (#f59e0b) — বাকি মেটা আগের কালারেই */
-                    if (m.views) metaBits.push('<span class="cstat"><i class="fa-solid fa-eye"></i> ' + m.views + '</span>');
-                    if (m.likes) metaBits.push('<span class="cstat"><i class="fa-solid fa-heart"></i> ' + m.likes + '</span>');
+                    if (m.views) metaBits.push('<span class="cstat cs-view"><i class="fa-solid fa-eye"></i> ' + m.views + '</span>');
+                    if (m.likes) metaBits.push('<span class="cstat cs-like"><i class="fa-solid fa-heart"></i> ' + m.likes + '</span>');
                     if (timeAgo(m.created_at)) metaBits.push(timeAgo(m.created_at));
                     return '<div class="spot-card" onclick="spotOpen(' + i + ')">' +
                         '<div class="spot-imgwrap">' +
@@ -10077,7 +10413,7 @@ async def web_ui(request: Request):
                             '<img src="/api/image/' + m.photo_id + '" loading="lazy" alt="' + m.title + '">' +
                             (isNewUpload(m) ? '<div class="mini-new">NEW</div>' : '') +
                             '<div class="mini-title">' + m.title + '</div>' +
-                            '<div class="mini-meta"><span class="cstat"><i class="fa-solid fa-eye"></i> '  + (m.views || 0) + '</span>' + (m.likes ? ' <span class="cstat"><i class="fa-solid fa-heart"></i> ' + m.likes + '</span>' : '') + (timeAgo(m.created_at) ? ' • ' + timeAgo(m.created_at) : '') + '</div>' +
+                            '<div class="mini-meta"><span class="cstat cs-view"><i class="fa-solid fa-eye"></i> '  + (m.views || 0) + '</span>' + (m.likes ? ' <span class="cstat cs-like"><i class="fa-solid fa-heart"></i> ' + m.likes + '</span>' : '') + (timeAgo(m.created_at) ? ' • ' + timeAgo(m.created_at) : '') + '</div>' +
                             '</div>';
                     }).join('');
                     wrap.style.display = 'block';
@@ -10117,7 +10453,7 @@ async def web_ui(request: Request):
                     '</div>' +
                     '<div class="hist-body">' +
                     '<div class="hist-title">' + m.title + '</div>' +
-                    '<div class="hist-meta"><span><span class="cstat"><i class="fa-solid fa-eye"></i> ' + (m.views || 0) + '</span>' + (m.likes ? ' <span class="cstat"><i class="fa-solid fa-heart"></i> ' + m.likes + '</span>' : '') + (bnFullDate(m.created_at) ? ' • ' + bnFullDate(m.created_at) : '') + '</span><span class="hist-watch">Watch Now →</span></div>' +
+                    '<div class="hist-meta"><span><span class="cstat cs-view"><i class="fa-solid fa-eye"></i> ' + (m.views || 0) + '</span>' + (m.likes ? ' <span class="cstat cs-like"><i class="fa-solid fa-heart"></i> ' + m.likes + '</span>' : '') + (bnFullDate(m.created_at) ? ' • ' + bnFullDate(m.created_at) : '') + '</span><span class="hist-watch">Watch Now →</span></div>' +
                     '</div></div>';
             }
             function renderHistoryStrip() {
@@ -10714,6 +11050,15 @@ async def web_ui(request: Request):
                     adSettings.series_default_order = (s.series_default_order === 'new') ? 'new' : 'old';  // 🧭 ডাউনলোড লিস্টের ডিফল্ট ক্রম (অ্যাডমিন সেট করেন)
                     adSettings.combo_position = (s.combo_position === 'top') ? 'top' : 'bottom';  // 🎞 কম্বাইন্ড ফাইল সবার উপরে/নিচে (অ্যাডমিন সেট করেন)
                     adSettings.auto_flip_on_new = (s.auto_flip_on_new !== false);  // ⚡ নতুন EP-তে ২৪ ঘণ্টার অটো-উল্টানো (অ্যাডমিন চালু/বন্ধ করেন)
+                    // 🎨 অ্যাডমিন-প্যানেলের "কালার" ট্যাব: সেভ করা রং রানটাইমে সাথে সাথে প্রয়োগ —
+                    // পেজ ক্যাশ থাকলেও ৫ মিনিটের রিফ্রেশে নতুন রং বসে যায় (সার্ভার CSS-রুলই আসে, ক্লায়েন্টে বানাতে হয় না)
+                    try {
+                        let oldTc = document.getElementById('adminThemeColorsRuntime');
+                        if (s.theme_css) {
+                            if (!oldTc) { oldTc = document.createElement('style'); oldTc.id = 'adminThemeColorsRuntime'; document.head.appendChild(oldTc); }
+                            oldTc.textContent = s.theme_css;
+                        } else if (oldTc) { oldTc.remove(); }
+                    } catch(e) {}
                     // 🚫 মালিকের ১২শ রাউন্ড: ব্যানার সম্পূর্ণ বাদ — টপ-অ্যাড-বার/ফিড-ব্যানার কখনোই দেখাবে না
                     AD_BANNERS_ON = false;
                     let bar = document.getElementById('topAdBar'); if (bar) bar.style.display = 'none';
@@ -10741,6 +11086,16 @@ async def web_ui(request: Request):
     html_code = html_code.replace("__AD320_CONF__", json.dumps(BANNER_320_CONF))
     html_code = html_code.replace("__ADULT_CONF__", json.dumps(BANNER_ADULT_CONF))
     html_code = html_code.replace("__AD320_ADULT_CONF__", json.dumps(BANNER_320_ADULT_CONF))
+    # 🎨 অ্যাডমিন-প্যানেলের "কালার" ট্যাব: সেভ করা রংগুলো <style> হিসেবে ঢোকানো —
+    # ETag এর আগে বসে, তাই রং বদলালেই হ্যাশ বদলায় → ইউজারের ক্যাশ অটো-রিফ্রেশ (হুবহু নতুন রং)।
+    try:
+        _tc = await get_theme_colors()
+        _tc_css = build_theme_color_css(_tc)
+        _tc_tag = ('<style id="adminThemeColors">/* 🎨 admin-panel color overrides */' + _tc_css + '</style>') if _tc_css else ''
+        html_code = html_code.replace("<!--__THEME_COLOR_CSS__-->", _tc_tag)
+    except Exception as _te:
+        print(f"⚠️ theme-color inject warning: {_te}")
+        html_code = html_code.replace("<!--__THEME_COLOR_CSS__-->", "")
     # 💰 ব্যান্ডউইথ-সেভ (ETag): কনটেন্টের হ্যাশ আঙুল-ছাপ। ১০ মিনিট পরে অ্যাপ খুললেও ব্রাউজার
     # শুধু জিজ্ঞেস করে "আগেরটা এখনো ভ্যালিড?" — বদলানো না হলে সার্ভার ফাঁকা 304 দেয়
     # (১২২KB পেজের বদলে ~০.৩KB)। অ্যাডমিন সেটিংস/লিংক বদলালে হ্যাশ বদলায় → অটো নতুন পেজ।
@@ -11131,9 +11486,16 @@ async def get_public_settings():
         combo_pos = "top" if str(combo_pos).lower() == "top" else "bottom"
         auto_flip = await get_setting("auto_flip_on_new", True)
         auto_flip = False if str(auto_flip).lower() in ("false", "0", "off", "no") else bool(auto_flip)
+        # 🎨 অ্যাডমিন-প্যানেলের "কালার" ট্যাব: সেভ করা রং-ওভাররাইড রানটাইমেও দিয়ে দেওয়া —
+        # ক্যাশড পেজেও ৫ মিনিটের অটো-রিফ্রেশে রং বদলে যায় (সার্ভ-টাইম <style> ইনজেকশনের সাথে জুটি)
+        try: _tcols = await get_theme_colors()
+        except Exception: _tcols = {}
+        try: _tcss = build_theme_color_css(_tcols)
+        except Exception: _tcss = ""
         return {"ad_count": ac, "ad_wait": aw, "banners": banners,
                 "series_per_page": sp,
                 "series_default_order": def_order, "combo_position": combo_pos, "auto_flip_on_new": auto_flip,
+                "theme_css": _tcss,
                 "active_link": (links[0] if links else ""), "active_adult_link": (alinks[0] if alinks else ""),
                 "has_normal": bool(links), "has_adult": bool(alinks)}
     except:
