@@ -4082,10 +4082,13 @@ async def admin_panel_ui(request: Request, auth: bool = Depends(verify_admin)):
             </section>
         </main>
 
-        <!-- Edit Modal -->
-        <div id="editModal" style="display:none; position:fixed; inset:0; background:rgba(0,0,0,.7); z-index:2000; align-items:center; justify-content:center;">
-            <div style="background:var(--card); padding:24px; border-radius:16px; width:92%; max-width:420px; border:1px solid var(--line);">
-                <h3 style="color:var(--acc); margin-bottom:16px;"><i class="fa-solid fa-pen"></i> মুভি এডিট</h3>
+        <!-- Edit Modal — 🛠 মালিকের নতুন নির্দেশ: মোডালের ভেতরটা এখন স্ক্রলযোগ্য বক্স (টেনে উপরে-নিচে যাওয়া যায়),
+             আর "সেভ / বাতিল" বাটন নিচে স্টিকি থাকে — স্ক্রল করলেও কখনো চোখের আড়ালে যাবে না -->
+        <div id="editModal" style="display:none; position:fixed; inset:0; background:rgba(0,0,0,.7); z-index:2000; align-items:center; justify-content:center; padding:12px;">
+            <div style="background:var(--card); border-radius:16px; width:100%; max-width:420px; border:1px solid var(--line); display:flex; flex-direction:column; max-height:calc(100vh - 24px); max-height:calc(100dvh - 24px); overflow:hidden;">
+                <h3 style="color:var(--acc); margin:0; padding:18px 24px 12px 24px; flex-shrink:0;"><i class="fa-solid fa-pen"></i> মুভি এডিট</h3>
+                <!-- 🛠 স্ক্রলযোগ্য বডি: সব ফিল্ড একসাথে না দেখালেও টেনে উপরে-নিচে দেখা যাবে -->
+                <div style="flex:1; min-height:0; overflow-y:auto; -webkit-overflow-scrolling:touch; padding:0 24px 10px 24px;">
                 <input type="hidden" id="editId">
                 <div style="margin-bottom:12px;"><label style="display:block; font-size:12px; color:var(--mut); margin-bottom:5px;">টাইটেল</label><input type="text" id="editTitle" style="width:100%;"></div>
                 <div style="margin-bottom:12px;"><label style="display:block; font-size:12px; color:var(--mut); margin-bottom:5px;">পোস্টার File ID</label><input type="text" id="editPhoto" style="width:100%;" placeholder="নতুন Telegram File ID"></div>
@@ -4112,13 +4115,17 @@ async def admin_panel_ui(request: Request, auth: bool = Depends(verify_admin)):
                 <!-- 🗑️ সাল ইনপুট সরানো হয়েছে (মালিকের নির্দেশ — সাল টাইটেলেই থাকে) -->
                 <div style="margin-bottom:16px;"><label style="display:block; font-size:12px; color:var(--mut); margin-bottom:5px;">ক্যাটাগরি (কমা দিয়ে)</label><input type="text" id="editCategories" style="width:100%;" placeholder="Action, Thriller"></div>
                 <!-- 🔧 ফাইল-রিপ্লেস বক্স (মালিকের নতুন /qualitychange সিস্টেম): ভুল কোয়ালিটির ফাইল ঠিক করা —
-                     বটে কোড নিয়ে এখানে বসালে সেভ করলেই পুরনো ভুল ফাইল অটোমেটিক নতুন ফাইলে বদলে যায় -->
-                <div style="margin-bottom:16px; border:1.5px dashed rgba(56,189,248,.55); background:rgba(56,189,248,.06); padding:12px 14px; border-radius:12px;">
-                    <label style="display:block; font-size:12.5px; color:#7DD3FC; margin-bottom:7px; font-weight:800;">📁 ফাইল রিপ্লেস — ভুল ফাইল ঠিক করুন (বটের /qualitychange কোড এখানে — একাধিক হলে স্পেস/কমা দিন)</label>
+                     বটে কোড নিয়ে এখানে বসালে সেভ করলেই পুরনো ভুল ফাইল অটোমেটিক নতুন ফাইলে বদলে যায়;
+                     🛠 মালিকের নির্দেশ: বক্সটা ছোট করা হয়েছে — বড় "কীভাবে" গাইড এখন টেপ করলেই খুলবে/বন্ধ হবে -->
+                <div style="margin-bottom:14px; border:1.5px dashed rgba(56,189,248,.55); background:rgba(56,189,248,.06); padding:10px 12px; border-radius:12px;">
+                    <label style="display:block; font-size:12px; color:#7DD3FC; margin-bottom:6px; font-weight:800;">📁 ফাইল রিপ্লেস — ভুল ফাইল ঠিক করুন (বটের /qualitychange কোড এখানে — একাধিক হলে স্পেস/কমা দিন)</label>
                     <input type="text" id="editReplaceCode" style="width:100%;" placeholder="যেমন: QC-1A2B3C QC-4D5E6F (একাধিক কোড স্পেস দিয়ে)">
-                    <div style="font-size:11px; color:var(--mut); margin-top:7px; line-height:1.75;">💡 <b>কীভাবে:</b> বটে <b>/qualitychange</b> দিন → মুভির টাইটেল দিন (নাম+সাল দিলেও ডিটেক্ট হবে, যেমন "রামায়ণ 2026") → সঠিক ফাইলগুলো <b>একসাথে</b> শেয়ার করুন (কোয়ালিটি অটো-ডিটেক্ট, একসাথে ৩-১০টাও চলবে) → শেষ ফাইলের ~৮ সেকেন্ড পর বট <b>নিজে থেকেই</b> প্রতিটা কোয়ালিটির আলাদা কোড দিব (কোনো বাটন নেই) → কোড(গুলো) এখানে বসিয়ে <b>সেভ</b> চাপুন। যে কোয়ালিটির কোড বসাবেন, সেই কোয়ালিটির পুরনো ফাইল অটোমেটিক বদলে যাবে (নতুন কোয়ালিটি হলে যোগ হবে) — ইউজার এখন থেকে আসল ফাইলই পাবে।</div>
+                    <div style="font-size:11px; margin-top:6px;"><span onclick="toggleQcHelp()" style="color:#7DD3FC; font-weight:700; cursor:pointer; user-select:none;">💡 কীভাবে কোড পাবেন? <b>(টেপ করুন)</b></span></div>
+                    <div id="qcHelpBox" style="display:none; font-size:11px; color:var(--mut); margin-top:6px; line-height:1.7;">বটে <b>/qualitychange</b> দিন → মুভির টাইটেল দিন (নাম+সাল দিলেও ডিটেক্ট হবে, যেমন "রামায়ণ 2026") → সঠিক ফাইলগুলো <b>একসাথে</b> শেয়ার করুন (কোয়ালিটি অটো-ডিটেক্ট, একসাথে ৩-১০টাও চলবে) → শেষ ফাইলের ~৮ সেকেন্ড পর বট <b>নিজে থেকেই</b> প্রতিটা কোয়ালিটির আলাদা কোড দিব (কোনো বাটন নেই) → কোড(গুলো) এখানে বসিয়ে <b>সেভ</b> চাপুন। যে কোয়ালিটির কোড বসাবেন, সেই কোয়ালিটির পুরনো ফাইল অটোমেটিক বদলে যাবে (নতুন কোয়ালিটি হলে যোগ হবে) — ইউজার এখন থেকে আসল ফাইলই পাবে।</div>
                 </div>
-                <div class="row">
+                </div>
+                <!-- 🛠 স্টিকি ফুটার: সেভ/বাতিল বাটন স্ক্রল-বডির বাইরে — স্ক্রল করলেও সবসময় নিচে দেখা যায় -->
+                <div class="row" style="flex-shrink:0; margin:10px 24px 16px 24px;">
                     <button class="btn btn-grad" style="flex:1;" onclick="saveMovieEdit()"><i class="fa-solid fa-floppy-disk"></i> সেভ</button>
                     <button class="btn btn-ghost" style="flex:1;" onclick="document.getElementById('editModal').style.display='none'">বাতিল</button>
                 </div>
@@ -4128,6 +4135,8 @@ async def admin_panel_ui(request: Request, auth: bool = Depends(verify_admin)):
 
         <script>
             function showToast(msg, ok) { const t = document.getElementById('toast'); t.innerText = msg; t.className = 'toast show ' + (ok ? 'ok' : 'err'); setTimeout(() => t.classList.remove('show'), 2600); }
+            /* 🛠 ফাইল-রিপ্লেস বক্সের "কীভাবে কোড পাবেন?" গাইড টগল — এডিট-মোডাল ছোট রাখতে ডিফল্টে বন্ধ থাকে */
+            function toggleQcHelp() { const b = document.getElementById('qcHelpBox'); if (b) b.style.display = (b.style.display === 'none') ? 'block' : 'none'; }
             function showTab(name, btn) {
                 document.querySelectorAll('.sec').forEach(s => s.classList.remove('active'));
                 document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
@@ -4869,58 +4878,41 @@ async def get_recent_movies():
         return []
 
 # ==========================================
-# 🆕 মুভি-পোস্টের "আরো কন্টেন্ট" লিস্ট v2 (মালিকের নতুন নির্দেশ — লিস্ট-মোড):
-# মুভি পোস্টে ডাউনলোড-কোয়ালিটি সেকশনের নিচে ক্যাটাগরি-ভিত্তিক মুভি-লিস্ট — একটার নিচে আরেকটা।
-#   • সব ক্যাটাগরি ২০টা করে, র‍্যান্ডমলি বাছাই ($sample) — আগের মতো শুধু নতুন-আগে নয়
-#   • হেডার ইংরেজি ক্যাটাগরি-নামে (Hindi Dub, Bangla Dub, Web Series...) — ক্যাটাগরি-চিপের ফিল্টার-নামের সাথে মিল
-#   • হিন্দি ডাব ২০ শেষ → বাংলা ডাব ২০ → ওয়েব সিরিজ ২০ → বাংলা → ইংলিশ → কে-ড্রামা → অ্যানিমে → হরর;
-#     ইউজার স্ক্রল করলেই পরের ক্যাটাগরি অটো-লোড হবে (১৮+ বাদ, বর্তমান মুভিটাও নিজের রো থেকে বাদ)
+# 🆕 মুভি-পোস্টের "আরো কন্টেন্ট" লিস্ট v3 (মালিকের নতুন নির্দেশ — মিক্স-মোড):
+# মুভি পোস্টে ডাউনলোড-কোয়ালিটি সেকশনের নিচে কোনো ক্যাটাগরি-হেডার/সেকশন নেই —
+# বাংলা + হিন্দি ডাব + ওয়েব সিরিজ + ইংলিশ + কে-ড্রামা + অ্যানিমে + হরর — সবগুলো ক্যাটাগরি মিলিয়ে
+# মোট ১০০টা মুভি র‍্যান্ডমলি মিক্স করা একটাই লিস্ট; হোম-ফিডের কার্ডের মতো বড় পোস্টার-কার্ড
+# একটার নিচে আরেকটা; ইউজার স্ক্রল করলেই ২০টা করে অটো-লোড হবে (১৮+ বাদ, বর্তমান মুভিটাও বাদ)
 # ==========================================
-MORE_CONTENT_SECTIONS = [
-    ("Hindi Dubbed", 20, "Hindi Dub"),
-    ("Bangla Dubbed", 20, "Bangla Dub"),
-    ("Web Series", 20, "Web Series"),
-    ("Bangla", 20, "Bangla Movies"),
-    ("English", 20, "English Movies"),
-    ("K-Drama", 20, "K-Drama"),
-    ("Anime", 20, "Anime"),
-    ("Horror", 20, "Horror"),
-]
+MORE_CONTENT_TOTAL = 100   # মিক্স-লিস্টে মোট কতটা মুভি যাবে (মালিকের নির্দেশ: টোটাল ১০০টা)
 
-async def _more_section_rows(cat: str, n: int, t: str = ""):
-    """এক ক্যাটাগরির র‍্যান্ডম nটা মুভি — টাইটেল-ডুপ ছাড়া, ১৮+ বাদ, বর্তমান মুভি বাদ ($sample = র‍্যান্ডম বাছাই)"""
+async def _more_mixed_rows(exclude_title: str = "", n: int = MORE_CONTENT_TOTAL):
+    """সব ক্যাটাগরি মিলিয়ে র‍্যান্ডম nটা মুভি — টাইটেল-ডুপ ছাড়া, ১৮+ বাদ, বর্তমান মুভি বাদ
+    ($sample = র‍্যান্ডম বাছাই; $group = একই টাইটেল লিস্টে একবারই; $addToSet = ওই টাইটেলের সব কোয়ালিটি)"""
     match = {"$nor": ADULT_MATCH_OR}
-    if t:
-        match["title"] = {"$ne": t}
-    match["categories"] = {"$in": ["English", "Hollywood"]} if cat == "English" else {"$in": [cat]}
+    if exclude_title:
+        match["title"] = {"$ne": exclude_title}
     pipeline = [
         {"$match": match},
         {"$group": {"_id": "$title", "photo_id": {"$first": "$photo_id"},
                     "views": {"$sum": "$views"}, "created_at": {"$max": "$created_at"},
                     "year": {"$first": "$year"}, "categories": {"$first": "$categories"},
                     "doc_id": {"$first": {"$toString": "$_id"}},
-                    "quality": {"$first": {"$ifNull": ["$quality", "HD"]}}}},
+                    "quality": {"$first": {"$ifNull": ["$quality", "HD"]}},
+                    "qualities": {"$addToSet": {"$ifNull": ["$quality", "HD"]}}}},
         {"$sample": {"size": int(n)}},
         {"$project": {"_id": 0, "title": "$_id", "photo_id": 1, "views": 1,
-                      "created_at": 1, "year": 1, "categories": 1, "doc_id": 1, "quality": 1}},
+                      "created_at": 1, "year": 1, "categories": 1, "doc_id": 1,
+                      "quality": 1, "qualities": 1}},
     ]
     try: return await db.movies.aggregate(pipeline).to_list(int(n))
     except Exception: return []
 
 @app.get("/api/movies/more")
-async def more_content_movies(title: str = "", cat: str = ""):
-    """🆕 ডিটেইলস-পেজের নিচের ক্যাটাগরি-লিস্টের ডাটা — প্রতি ক্যাটাগরি র‍্যান্ডম ২০টা;
-    ?cat= দিলে শুধু ওই ক্যাটাগরির সেকশন (ইনফিনিট-লোড একটা একটা করে আনে), না দিলে সব সেকশন একসাথে।"""
-    t = (title or "").strip()
-    if (cat or "").strip():
-        for c, n, label in MORE_CONTENT_SECTIONS:
-            if c.lower() == cat.strip().lower():
-                return {"ok": True, "section": {"cat": c, "label": label, "items": await _more_section_rows(c, n, t)}}
-        return {"ok": True, "section": None}
-    out = []
-    for cat_, n, label in MORE_CONTENT_SECTIONS:
-        out.append({"cat": cat_, "label": label, "items": await _more_section_rows(cat_, n, t)})
-    return {"ok": True, "sections": out}
+async def more_content_movies(title: str = ""):
+    """🆕 ডিটেইলস-পেজের নিচের মিক্স-লিস্টের ডাটা — সব ক্যাটাগরি মিলিয়ে র‍্যান্ডম ১০০টা একসাথে;
+    ফ্রন্টএন্ড ইউজারের স্ক্রল অনুযায়ী ২০টা করে ব্যাচে রেন্ডার করে (ইনফিনিট-লোড)।"""
+    return {"ok": True, "items": await _more_mixed_rows((title or "").strip(), MORE_CONTENT_TOTAL)}
 
 @app.get("/api/admin/movies")
 async def admin_movies(auth: bool = Depends(verify_admin)):
@@ -6499,27 +6491,12 @@ async def web_ui(request: Request):
             .upc-chip b { background: rgba(167, 139, 250, 0.18); border-radius: 99px; padding: 1px 7px; font-size: 10px; font-weight: 800; margin-left: 2px; color: #C4B5FD; }
             .upc-chip.active b { background: rgba(255, 255, 255, 0.3); color: #fff; }
 
-            /* 🆕 মুভি-পোস্টের "আরো কন্টেন্ট" লিস্ট v2 (মালিকের নতুন নির্দেশ — লিস্ট-মোড):
-               ডাউনলোড-সেকশনের নিচে ক্যাটাগরি-ভিত্তিক মুভি-লিস্ট — পোস্টার-থাম্বনেইল + টাইটেল,
-               একটার নিচে আরেকটা (আগের হরাইজন্টাল পোস্টার-কার্ড-গ্রিড নয়);
-               হেডার ইংরেজি ক্যাটাগরি-নামে (Hindi Dub, Bangla Dub...), হেডারে ক্লিক = ওই ক্যাটাগরির পেজ */
-            .mcr-wrap { margin-top: 18px; }
-            .mcr-head { font-size: 15px; font-weight: 900; color: #F1F5F9; margin: 0 0 10px 0; display: flex; align-items: center; gap: 8px; cursor: pointer; user-select: none; }
-            .mcr-head i { color: #38BDF8; }
-            .mcr-head .mcr-head-txt { flex: 1; min-width: 0; }
-            .mcr-head .mcr-head-see { font-size: 11px; font-weight: 800; color: #7DD3FC; background: rgba(56, 189, 248, 0.12); border: 1px solid rgba(56, 189, 248, 0.32); border-radius: 99px; padding: 3px 10px; white-space: nowrap; }
-            .mcr-head .mcr-chev { color: #64748B; font-size: 12px; }
-            .mcr-head:active { opacity: 0.72; }
-            .mcr-list { display: flex; flex-direction: column; gap: 8px; }
-            .mcr-item { display: flex; align-items: center; gap: 10px; background: rgba(148, 163, 184, 0.07); border: 1px solid rgba(56, 189, 248, 0.16); border-radius: 12px; padding: 7px 10px; cursor: pointer; }
-            .mcr-item:active { transform: scale(0.985); background: rgba(148, 163, 184, 0.13); }
-            .mcr-thumbbox { position: relative; flex-shrink: 0; width: 56px; height: 82px; }
-            .mcr-thumb { width: 56px; height: 82px; object-fit: cover; border-radius: 8px; background: #0F172A; border: 1px solid rgba(56, 189, 248, 0.18); display: block; }
-            .mcr-thumbbox .mini-new { top: 3px; left: 3px; padding: 1.5px 5px; font-size: 7px; }
-            .mcr-info { flex: 1; min-width: 0; }
-            .mcr-name { font-size: 13px; font-weight: 800; color: #F1F5F9; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-            .mcr-sub { font-size: 10.5px; color: #7C8DB5; margin-top: 4px; font-weight: 600; display: flex; gap: 10px; flex-wrap: wrap; }
-            .mcr-go { color: #38BDF8; font-size: 12px; flex-shrink: 0; }
+            /* 🆕 মুভি-পোস্টের "আরো কন্টেন্ট" লিস্ট v3 (মালিকের নতুন নির্দেশ — মিক্স-মোড):
+               ডাউনলোড-সেকশনের নিচে কোনো ক্যাটাগরি-হেডার নেই — বাংলা + হিন্দি + ওয়েব সিরিজ সব মিলিয়ে
+               র‍্যান্ডম ১০০টা মুভি; কার্ড-স্টাইল হোম-ফিডের .movie-card রিইউজ (বড় পোস্টার-কার্ড,
+               একটার নিচে আরেকটা); স্ক্রল করামাত্র ২০টা করে অটো-লোড (ইনফিনিট-লোড) */
+            #moreContentRows { display: flex; flex-direction: column; gap: 15px; margin-top: 20px; }
+            #moreContentRows .movie-card { margin: 0; }
             .mcr-end { text-align: center; color: #64748B; padding: 14px 0 6px; font-size: 11px; font-weight: 700; }
             .mcr-loading { text-align: center; color: #64748B; padding: 22px 0; font-size: 12px; font-weight: 600; }
 
@@ -7318,10 +7295,10 @@ async def web_ui(request: Request):
                     <div class="ai-story-body" id="aiStoryBody" style="display:none;"></div>
                 </div>
 
-                <!-- 🆕 আরো কন্টেন্ট লিস্ট v2 (মালিকের নতুন নির্দেশ — লিস্ট-মোড): ডাউনলোড ক্যাটাগরির নিচে
-                     ক্যাটাগরি-ভিত্তিক মুভি-লিস্ট — পোস্টার-থাম্বনেইল + টাইটেল একটার নিচে আরেকটা;
-                     সব ক্যাটাগরি ২০টা করে র‍্যান্ডম; ইংরেজি হেডার (Hindi Dub, Bangla Dub...) — হেডারে ক্লিক করলে
-                     ওই ক্যাটাগরির পেজে চলে যাবে; স্ক্রল করলেই পরের ক্যাটাগরি অটো-লোড হবে (JS: loadMoreContent) -->
+                <!-- 🆕 আরো কন্টেন্ট লিস্ট v3 (মালিকের নতুন নির্দেশ — মিক্স-মোড): ডাউনলোড ক্যাটাগরির নিচে কোনো
+                     ক্যাটাগরি-হেডার/সেকশন নেই — বাংলা + হিন্দি + ওয়েব সিরিজ সব মিলিয়ে র‍্যান্ডম ১০০টা মুভি;
+                     হোম-পেজের কার্ডের মতোই বড় পোস্টার-কার্ড একটার নিচে আরেকটা;
+                     স্ক্রল করলেই ২০টা করে অটো-লোড হবে (JS: loadMoreContent → renderMoreBatch) -->
                 <div id="moreContentRows"></div>
             </div>
         </div>
@@ -8089,22 +8066,22 @@ async def web_ui(request: Request):
                 document.querySelectorAll('#dlBannerNormal, #dlBannerAdult, #detailBannerNormal, #detailBannerAdult').forEach(function(el) { if (el) { el.style.display = 'none'; el.innerHTML = ''; } });
                 { let _sq = document.getElementById('dlSquareSlot'); if (_sq) { _sq.style.display = 'none'; _sq.innerHTML = ''; } }
                 setSaveUI(false);
-                // 🆕 আরো কন্টেন্ট রো (মালিকের নতুন নির্দেশ): ডাউনলোড সেকশনের নিচে ক্যাটাগরি-ভিত্তিক মুভি-রো —
-                // একই টাইটেলে বারবার রেন্ডার হলে (স্ট্যাট-আপডেট) আবার ফিচ না করে আগের রো-ই থাকে
+                // 🆕 আরো কন্টেন্ট রো (মালিকের নতুন নির্দেশ — মিক্স-মোড): ডাউনলোড সেকশনের নিচে ক্যাটাগরি মিক্স করা
+                // র‍্যান্ডম ১০০টা মুভি-কার্ড — একই টাইটেলে বারবার রেন্ডার হলে (স্ট্যাট-আপডেট) আবার ফিচ না করে আগের রো-ই থাকে
                 loadMoreContent(detailTitle(m));
             }
 
-            /* 🆕 আরো কন্টেন্ট লিস্ট v2 (মালিকের নতুন নির্দেশ — লিস্ট-মোড): ডাউনলোড-সেকশনের নিচে ক্যাটাগরি-ভিত্তিক
-               মুভি-লিস্ট — পোস্টার-থাম্বনেইল + টাইটেল একটার নিচে আরেকটা; সব ক্যাটাগরি ২০টা করে র‍্যান্ডম।
-               • ইংরেজি হেডার (Hindi Dub, Bangla Dub, Web Series...) — ক্যাটাগরি-চিপের ফিল্টার-নামের সাথে মিল
-               • হেডারে ক্লিক → সরাসরি ওই ক্যাটাগরির পেজে (নতুন সিস্টেম)
-               • ইনফিনিট-লোড: এক ক্যাটাগরির ২০টা শেষ হলে স্ক্রল করামাত্র পরের ক্যাটাগরি নিজে থেকেই চলে আসবে (অটো-রিলোড)
+            /* 🆕 আরো কন্টেন্ট লিস্ট v3 (মালিকের নতুন নির্দেশ — মিক্স-মোড): ডাউনলোড-সেকশনের নিচে কোনো
+               ক্যাটাগরি-হেডার/সেকশন নেই — বাংলা + হিন্দি + ওয়েব সিরিজ + ইংলিশ + কে-ড্রামা + অ্যানিমে + হরর
+               সবগুলো মিলিয়ে র‍্যান্ডম টোটাল ১০০টা মুভি, হোম-ফিডের createMovieCard-এর হুবহু একই লুকে
+               বড় পোস্টার-কার্ড একটার নিচে আরেকটা।
+               • ইনফিনিট-লোড: প্রথমে ২০টা, স্ক্রল করামাত্র পরের ২০টা নিজে থেকেই চলে আসবে (অটো-রিলোড)
                (ইউজার-কমেন্ট সেকশন ইচ্ছা করেই রাখা হয়নি — মালিকের নির্দেশ) */
-            const MORE_SECTIONS_JS = [['Hindi Dubbed','Hindi Dub'],['Bangla Dubbed','Bangla Dub'],['Web Series','Web Series'],['Bangla','Bangla Movies'],['English','English Movies'],['K-Drama','K-Drama'],['Anime','Anime'],['Horror','Horror']];
-            let __moreFor = '', __moreRows = {}, __moreIdx = 0, __moreBusy = false, __moreEnd = false, __moreObs = null;
+            const MORE_TOTAL = 100, MORE_BATCH = 20;  /* টোটাল ১০০টা (মালিকের নির্দেশ), প্রতি স্ক্রল-ব্যাচে ২০টা */
+            let __moreFor = '', __moreItems = [], __moreRendered = 0, __moreBusy = false, __moreEnd = false, __moreObs = null;
             function __moreReset() {
                 if (__moreObs) { try { __moreObs.disconnect(); } catch(e) {} }
-                __moreObs = null; __moreIdx = 0; __moreBusy = false; __moreEnd = false; __moreRows = {};
+                __moreObs = null; __moreRendered = 0; __moreBusy = false; __moreEnd = false; __moreItems = [];
             }
             async function loadMoreContent(title) {
                 if (!title || __moreFor === title) return;  // একই মুভির রি-রেন্ডারে (স্ট্যাট-আপডেট) আবার ফিচ নয়
@@ -8112,69 +8089,68 @@ async def web_ui(request: Request):
                 __moreReset();
                 const wrap = document.getElementById('moreContentRows'); if (!wrap) return;
                 wrap.innerHTML = '<div id="mcrSentinel" style="height:1px;"></div>';
-                /* 🌊 ইনফিনিট-লোড: সেন্টিনেল ভিউপোর্টে চলে আসলেই পরের ক্যাটাগরি লোড হবে (৭০০px আগে থেকে) */
+                try {
+                    const res = await fetch('/api/movies/more?title=' + encodeURIComponent(title));
+                    const d = await res.json();
+                    __moreItems = (d && d.items) ? d.items.slice(0, MORE_TOTAL) : [];
+                } catch(e) { __moreItems = []; }
+                if (!__moreItems.length) { wrap.innerHTML = ''; return; }
+                /* 🌊 ইনফিনিট-লোড: সেন্টিনেল ভিউপোর্টে চলে আসলেই পরের ২০টা লোড হবে (৭০০px আগে থেকে) */
                 __moreObs = new IntersectionObserver(function(entries) {
-                    entries.forEach(function(en) { if (en.isIntersecting) loadNextMoreSection(); });
+                    entries.forEach(function(en) { if (en.isIntersecting) renderMoreBatch(); });
                 }, { rootMargin: '700px 0px' });
                 __moreObs.observe(document.getElementById('mcrSentinel'));
-                loadNextMoreSection();
+                renderMoreBatch();
             }
-            async function loadNextMoreSection() {
-                if (__moreBusy || __moreEnd || !__moreFor) return;
-                if (__moreIdx >= MORE_SECTIONS_JS.length) {
+            function renderMoreBatch() {
+                if (__moreBusy || __moreEnd) return;
+                const wrap = document.getElementById('moreContentRows');
+                const sentinel = document.getElementById('mcrSentinel');
+                if (!wrap || !sentinel) return;
+                __moreBusy = true;
+                const batch = __moreItems.slice(__moreRendered, __moreRendered + MORE_BATCH);
+                if (batch.length) {
+                    const frag = document.createElement('div');
+                    frag.innerHTML = batch.map(function(m, k) { return moreCardHTML(m, __moreRendered + k); }).join('');
+                    while (frag.firstChild) wrap.insertBefore(frag.firstChild, sentinel);
+                    __moreRendered += batch.length;
+                }
+                if (__moreRendered >= __moreItems.length) {
                     __moreEnd = true;
                     try { __moreObs.disconnect(); } catch(e) {}
-                    const w1 = document.getElementById('moreContentRows'); const s1 = document.getElementById('mcrSentinel');
-                    if (w1 && s1) { const em = document.createElement('div'); em.className = 'mcr-end'; em.innerText = '— সব ক্যাটাগরি দেখানো হয়েছে —'; w1.replaceChild(em, s1); }
-                    return;
-                }
-                __moreBusy = true;
-                const def = MORE_SECTIONS_JS[__moreIdx++];
-                let sec = null;
-                try {
-                    const res = await fetch('/api/movies/more?title=' + encodeURIComponent(__moreFor) + '&cat=' + encodeURIComponent(def[0]));
-                    const d = await res.json();
-                    sec = d.section || null;
-                } catch(e) {}
-                if (sec && sec.items && sec.items.length) {
-                    __moreRows[sec.cat] = sec.items;
-                    const wrap = document.getElementById('moreContentRows');
-                    const sentinel = document.getElementById('mcrSentinel');
-                    if (wrap) {
-                        const block = document.createElement('div');
-                        block.className = 'mcr-wrap';
-                        let html = '<div class="mcr-head" onclick="goCatFromMore(\\'' + def[0] + '\\')"><i class="fa-solid fa-clapperboard"></i><span class="mcr-head-txt">' + escHtml(def[1]) + '</span><span class="mcr-head-see">See All</span><i class="fa-solid fa-chevron-right mcr-chev"></i></div><div class="mcr-list">';
-                        sec.items.forEach(function(m, i) {
-                            html += '<div class="mcr-item" onclick="openMoreMovie(\\'' + def[0] + '\\',' + i + ')">' +
-                                '<div class="mcr-thumbbox"><img class="mcr-thumb" src="/api/image/' + (m.photo_id || '') + '" loading="lazy" alt="">' +
-                                (isNewUpload(m) ? '<div class="mini-new">NEW</div>' : '') + '</div>' +
-                                '<div class="mcr-info"><div class="mcr-name">' + escHtml(m.title) + '</div>' +
-                                '<div class="mcr-sub"><span>👁 ' + fmtCount(m.views || 0) + '</span>' +
-                                (m.year && String(m.year) !== 'N/A' ? '<span>' + escHtml(String(m.year)) + '</span>' : '') +
-                                '<span>' + escHtml(m.quality || 'HD') + '</span></div></div>' +
-                                '<i class="fa-solid fa-chevron-right mcr-go"></i></div>';
-                        });
-                        html += '</div>';
-                        block.innerHTML = html;
-                        if (sentinel) wrap.insertBefore(block, sentinel); else wrap.appendChild(block);
-                    }
+                    const em = document.createElement('div'); em.className = 'mcr-end'; em.innerText = '— আর কোনো মুভি নেই —';
+                    wrap.replaceChild(em, sentinel);
                 }
                 __moreBusy = false;
-                if (!sec || !sec.items || !sec.items.length) loadNextMoreSection();  // খালি ক্যাটাগরি স্কিপ করে পরেরটা
             }
-            /* 🆕 সেকশন-হেডারে ক্লিক → ওই ক্যাটাগরির পেজে (নতুন সিস্টেম — মালিকের নির্দেশ):
-               হোম-ট্যাবে ফিরে ওই ক্যাটাগরির চিপ অ্যাক্টিভ করে লিস্ট লোড — ইউজার সরাসরি ক্যাটাগরির ভিতরে থাকবে */
-            function goCatFromMore(cat) {
-                detailsReturnTab = 'home'; detailsReturnScroll = 0;
-                const navs = document.querySelectorAll('.nav-item');
-                switchTab('home', navs[0] || null, { noReload: true, noScrollTop: true });
-                let chip = null;
-                document.querySelectorAll('.cat-chip').forEach(function(el) { const oc = el.getAttribute('onclick') || ''; if (oc.indexOf("'" + cat + "'") !== -1) chip = el; });
-                filterCat(cat, chip);
+            /* 🆕 মিক্স-লিস্টের কার্ড — হোম-ফিডের কার্ডের হুবহু একই লুক: বড় 16:9 পোস্টার + ক্যাটাগরি-পিল +
+               কোয়ালিটি-পিল (480p • 720p • 1080p) + টাইটেল + "👁 ভিউ • সময় • তারিখ" + হার্ট-বাটন;
+               শুধু ক্লিক-হ্যান্ডলার আলাদা (openMoreMovie — মিক্স-লিস্টের নিজের ডাটা থেকে খোলে) */
+            function moreCardHTML(m, i) {
+                let isFav = userFavs.indexOf(m.doc_id) !== -1;
+                let catList = (m.categories || []).map(function(c) { return catDisp(c); });
+                let catPills = catList.map(function(c) { return '<span class="poster-cat">' + escHtml(c) + '</span>'; }).join('');
+                let pills = qualityPillsFrom(m.qualities || [], m.quality);
+                let metaBits = [];
+                metaBits.push('👁 ' + fmtCount(m.views || 0));
+                let agoTxt = timeAgo(m.created_at); if (agoTxt) metaBits.push(agoTxt);
+                let dateTxt = bnFullDate(m.created_at); if (dateTxt) metaBits.push(dateTxt);
+                return '<div class="movie-card" onclick="openMoreMovie(' + i + ')">' +
+                    '<div style="position: relative; flex-shrink: 0;">' +
+                    '<img src="/api/image/' + (m.photo_id || '') + '" style="width: 100%; aspect-ratio: 16/9; object-fit: cover;" loading="lazy">' +
+                    '<div class="poster-cats">' + (isNewUpload(m) ? '<span class="mini-new">NEW</span>' : '') + catPills + '</div>' +
+                    (pills ? '<div class="quality-pills"><i class="fa-solid fa-film"></i> ' + pills + '</div>' : '') +
+                    '</div>' +
+                    '<div class="movie-info"><div class="movie-title">' + escHtml(m.title) + '</div>' +
+                    '<div class="movie-meta-row"><div class="left-meta">' +
+                    (metaBits.length ? '<span class="time-ago">' + metaBits.join(' • ') + '</span>' : '') +
+                    '</div></div></div>' +
+                    '<button class="fav-btn ' + (isFav ? 'active' : '') + '" onclick="event.stopPropagation(); toggleFav(\\'' + (m.doc_id || '') + '\\', this)"><i class="fa-solid fa-heart"></i></button>' +
+                    '</div>';
             }
-            function openMoreMovie(cat, i) {
-                const m = (__moreRows[cat] || [])[i]; if (!m) return;
-                // একই openDetail ফ্লো — লিস্টের মুভিতে ক্লিক করলেই ওই মুভির পোস্ট খুলবে (নতুন পোস্টের নিচে আবার নতুন লিস্ট)
+            function openMoreMovie(i) {
+                const m = __moreItems[i]; if (!m) return;
+                // একই openDetail ফ্লো — লিস্টের মুভিতে ক্লিক করলেই ওই মুভির পোস্ট খুলবে (নতুন পোস্টের নিচে আবার নতুন মিক্স-লিস্ট)
                 openDetail(-1, 'suggest', { title: m.title, photo_id: m.photo_id, quality: m.quality, year: m.year,
                     categories: m.categories || [], views: m.views || 0,
                     files: (m.doc_id ? [{ id: m.doc_id, quality: m.quality || 'Main' }] : []) });
