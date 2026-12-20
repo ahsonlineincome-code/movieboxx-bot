@@ -1634,8 +1634,10 @@ async def cancel_cmd(m: types.Message, state: FSMContext):
     if m.from_user.id not in admin_cache: return
     # 🆕 পেন্ডিং ব্যাচ-সামারি টাইমারও বাতিল — /cancel দেওয়ার পরে আর স্ট্রে মেসেজ যাবে না
     _cancel_batch_timer((m.chat.id, m.from_user.id))
+    try: _qc_reset(m.chat.id)  # 🔧 ফাইল-চেঞ্জ সেশনের অটো-ফাইনাল টাইমারও বাতিল
+    except Exception: pass
     await state.clear()
-    await m.answer("❌ বর্তমান প্রসেস বাতিল করা হয়েছে!", parse_mode="HTML")
+    await m.answer("❌ বর্তমান প্রসেস বাতিল করা হয়েছে!", parse_mode="HTML")
 
 @dp.message(Command("protect"))
 async def toggle_protect(m: types.Message):
@@ -2028,6 +2030,8 @@ def _upload_texts(m: types.Message) -> str:
     parts = []
     if getattr(m, "caption", None): parts.append(str(m.caption))
     if m.document is not None and getattr(m.document, "file_name", None): parts.append(str(m.document.file_name))
+    # 🛠 ভিডিও ফাইলের নিজের file_name-ও যোগ — নামে '480p/720p/1080p' থাকলে কোয়ালিটি অটো-ডিটেক্ট আরো নিখুঁত হবে
+    if m.video is not None and getattr(m.video, "file_name", None): parts.append(str(m.video.file_name))
     return " ".join(parts)
 
 def _detect_quality_from(m: types.Message):
@@ -4110,9 +4114,9 @@ async def admin_panel_ui(request: Request, auth: bool = Depends(verify_admin)):
                 <!-- 🔧 ফাইল-রিপ্লেস বক্স (মালিকের নতুন /qualitychange সিস্টেম): ভুল কোয়ালিটির ফাইল ঠিক করা —
                      বটে কোড নিয়ে এখানে বসালে সেভ করলেই পুরনো ভুল ফাইল অটোমেটিক নতুন ফাইলে বদলে যায় -->
                 <div style="margin-bottom:16px; border:1.5px dashed rgba(56,189,248,.55); background:rgba(56,189,248,.06); padding:12px 14px; border-radius:12px;">
-                    <label style="display:block; font-size:12.5px; color:#7DD3FC; margin-bottom:7px; font-weight:800;">📁 ফাইল রিপ্লেস — ভুল ফাইল ঠিক করুন (বটের /qualitychange কোড এখানে)</label>
-                    <input type="text" id="editReplaceCode" style="width:100%;" placeholder="যেমন: QC-1A2B3C">
-                    <div style="font-size:11px; color:var(--mut); margin-top:7px; line-height:1.75;">💡 <b>কীভাবে:</b> বটে <b>/qualitychange</b> দিন → মুভির পুরো টাইটেল পেস্ট করুন → সঠিক ফাইলগুলো শেয়ার করুন (কোয়ালিটি অটো-ডিটেক্ট, আনলিমিটেড) → <b>✅ পরবর্তী</b> → <b>✅ ঠিক আছে</b> → পাওয়া কোডটা এখানে বসিয়ে <b>সেভ</b> চাপুন। একই কোয়ালিটির পুরনো ফাইল অটোমেটিক বদলে যাবে (নতুন কোয়ালিটি হলে যোগ হবে) — ইউজার এখন থেকে আসল ফাইলই পাবে।</div>
+                    <label style="display:block; font-size:12.5px; color:#7DD3FC; margin-bottom:7px; font-weight:800;">📁 ফাইল রিপ্লেস — ভুল ফাইল ঠিক করুন (বটের /qualitychange কোড এখানে — একাধিক হলে স্পেস/কমা দিন)</label>
+                    <input type="text" id="editReplaceCode" style="width:100%;" placeholder="যেমন: QC-1A2B3C QC-4D5E6F (একাধিক কোড স্পেস দিয়ে)">
+                    <div style="font-size:11px; color:var(--mut); margin-top:7px; line-height:1.75;">💡 <b>কীভাবে:</b> বটে <b>/qualitychange</b> দিন → মুভির টাইটেল দিন (নাম+সাল দিলেও ডিটেক্ট হবে, যেমন "রামায়ণ 2026") → সঠিক ফাইলগুলো <b>একসাথে</b> শেয়ার করুন (কোয়ালিটি অটো-ডিটেক্ট, একসাথে ৩-১০টাও চলবে) → শেষ ফাইলের ~৮ সেকেন্ড পর বট <b>নিজে থেকেই</b> প্রতিটা কোয়ালিটির আলাদা কোড দিব (কোনো বাটন নেই) → কোড(গুলো) এখানে বসিয়ে <b>সেভ</b> চাপুন। যে কোয়ালিটির কোড বসাবেন, সেই কোয়ালিটির পুরনো ফাইল অটোমেটিক বদলে যাবে (নতুন কোয়ালিটি হলে যোগ হবে) — ইউজার এখন থেকে আসল ফাইলই পাবে।</div>
                 </div>
                 <div class="row">
                     <button class="btn btn-grad" style="flex:1;" onclick="saveMovieEdit()"><i class="fa-solid fa-floppy-disk"></i> সেভ</button>
@@ -4865,48 +4869,57 @@ async def get_recent_movies():
         return []
 
 # ==========================================
-# 🆕 মুভি-পোস্টের "আরো কন্টেন্ট" রো (মালিকের নতুন নির্দেশ — রেফারেন্স অ্যাপের মতো):
-# মুভি পোস্টে ঢুকলে ডাউনলোড-কোয়ালিটি সেকশনের নিচে ক্যাটাগরি-ভিত্তিক আলাদা আলাদা রো দেখাবে —
-# হিন্দি ডাব ৫০টা → বাংলা ডাব ৫০টা → ওয়েব সিরিজ ৩০টা → বাংলা ৫০টা → ইংলিশ/কে-ড্রামা/অ্যানিমে...
-# ইউজার স্ক্রল করলেই নতুন নতুন সেকশন আসবে; ১৮+ বাদ, বর্তমান মুভিটাও নিজের রো থেকে বাদ।
+# 🆕 মুভি-পোস্টের "আরো কন্টেন্ট" লিস্ট v2 (মালিকের নতুন নির্দেশ — লিস্ট-মোড):
+# মুভি পোস্টে ডাউনলোড-কোয়ালিটি সেকশনের নিচে ক্যাটাগরি-ভিত্তিক মুভি-লিস্ট — একটার নিচে আরেকটা।
+#   • সব ক্যাটাগরি ২০টা করে, র‍্যান্ডমলি বাছাই ($sample) — আগের মতো শুধু নতুন-আগে নয়
+#   • হেডার ইংরেজি ক্যাটাগরি-নামে (Hindi Dub, Bangla Dub, Web Series...) — ক্যাটাগরি-চিপের ফিল্টার-নামের সাথে মিল
+#   • হিন্দি ডাব ২০ শেষ → বাংলা ডাব ২০ → ওয়েব সিরিজ ২০ → বাংলা → ইংলিশ → কে-ড্রামা → অ্যানিমে → হরর;
+#     ইউজার স্ক্রল করলেই পরের ক্যাটাগরি অটো-লোড হবে (১৮+ বাদ, বর্তমান মুভিটাও নিজের রো থেকে বাদ)
 # ==========================================
 MORE_CONTENT_SECTIONS = [
-    ("Hindi Dubbed", 50, "🇮🇳 হিন্দি ডাবড"),
-    ("Bangla Dubbed", 50, "🇧🇩 বাংলা ডাবড"),
-    ("Web Series", 30, "📺 ওয়েব সিরিজ"),
-    ("Bangla", 50, "🇧🇩 বাংলা মুভি"),
-    ("English", 30, "🌐 English মুভি"),
-    ("K-Drama", 30, "🇰🇷 কে-ড্রামা"),
-    ("Anime", 30, "🐉 অ্যানিমে"),
+    ("Hindi Dubbed", 20, "Hindi Dub"),
+    ("Bangla Dubbed", 20, "Bangla Dub"),
+    ("Web Series", 20, "Web Series"),
+    ("Bangla", 20, "Bangla Movies"),
+    ("English", 20, "English Movies"),
+    ("K-Drama", 20, "K-Drama"),
+    ("Anime", 20, "Anime"),
+    ("Horror", 20, "Horror"),
 ]
 
+async def _more_section_rows(cat: str, n: int, t: str = ""):
+    """এক ক্যাটাগরির র‍্যান্ডম nটা মুভি — টাইটেল-ডুপ ছাড়া, ১৮+ বাদ, বর্তমান মুভি বাদ ($sample = র‍্যান্ডম বাছাই)"""
+    match = {"$nor": ADULT_MATCH_OR}
+    if t:
+        match["title"] = {"$ne": t}
+    match["categories"] = {"$in": ["English", "Hollywood"]} if cat == "English" else {"$in": [cat]}
+    pipeline = [
+        {"$match": match},
+        {"$group": {"_id": "$title", "photo_id": {"$first": "$photo_id"},
+                    "views": {"$sum": "$views"}, "created_at": {"$max": "$created_at"},
+                    "year": {"$first": "$year"}, "categories": {"$first": "$categories"},
+                    "doc_id": {"$first": {"$toString": "$_id"}},
+                    "quality": {"$first": {"$ifNull": ["$quality", "HD"]}}}},
+        {"$sample": {"size": int(n)}},
+        {"$project": {"_id": 0, "title": "$_id", "photo_id": 1, "views": 1,
+                      "created_at": 1, "year": 1, "categories": 1, "doc_id": 1, "quality": 1}},
+    ]
+    try: return await db.movies.aggregate(pipeline).to_list(int(n))
+    except Exception: return []
+
 @app.get("/api/movies/more")
-async def more_content_movies(title: str = ""):
-    """🆕 ডিটেইলস-পেজের নিচের ক্যাটাগরি-রোগুলোর ডাটা — প্রতি ক্যাটাগরির নতুন আপলোড আগে, নির্দিষ্ট সংখ্যক কার্ড।"""
+async def more_content_movies(title: str = "", cat: str = ""):
+    """🆕 ডিটেইলস-পেজের নিচের ক্যাটাগরি-লিস্টের ডাটা — প্রতি ক্যাটাগরি র‍্যান্ডম ২০টা;
+    ?cat= দিলে শুধু ওই ক্যাটাগরির সেকশন (ইনফিনিট-লোড একটা একটা করে আনে), না দিলে সব সেকশন একসাথে।"""
     t = (title or "").strip()
+    if (cat or "").strip():
+        for c, n, label in MORE_CONTENT_SECTIONS:
+            if c.lower() == cat.strip().lower():
+                return {"ok": True, "section": {"cat": c, "label": label, "items": await _more_section_rows(c, n, t)}}
+        return {"ok": True, "section": None}
     out = []
-    for cat, n, label in MORE_CONTENT_SECTIONS:
-        match = {"$nor": ADULT_MATCH_OR}
-        if t:
-            match["title"] = {"$ne": t}
-        match["categories"] = {"$in": ["English", "Hollywood"]} if cat == "English" else {"$in": [cat]}
-        try:
-            rows = await db.movies.aggregate([
-                {"$match": match},
-                {"$sort": {"created_at": -1}},
-                {"$group": {"_id": "$title", "photo_id": {"$first": "$photo_id"},
-                            "views": {"$sum": "$views"}, "created_at": {"$max": "$created_at"},
-                            "year": {"$first": "$year"}, "categories": {"$first": "$categories"},
-                            "doc_id": {"$first": {"$toString": "$_id"}},
-                            "quality": {"$first": {"$ifNull": ["$quality", "HD"]}}}},
-                {"$sort": {"created_at": -1}},
-                {"$limit": n},
-                {"$project": {"_id": 0, "title": "$_id", "photo_id": 1, "views": 1,
-                              "created_at": 1, "year": 1, "categories": 1, "doc_id": 1, "quality": 1}},
-            ]).to_list(n)
-        except Exception:
-            rows = []
-        out.append({"cat": cat, "label": label, "items": rows})
+    for cat_, n, label in MORE_CONTENT_SECTIONS:
+        out.append({"cat": cat_, "label": label, "items": await _more_section_rows(cat_, n, t)})
     return {"ok": True, "sections": out}
 
 @app.get("/api/admin/movies")
@@ -4948,42 +4961,57 @@ async def update_movie(movie_id: str, movie_data: dict = Body(...), auth: bool =
     # এডিট-মোডালের "ফাইল রিপ্লেস" বক্সে বসিয়ে সেভ করলেই ওই কোয়ালিটির পুরনো ভুল ফাইল নতুন ফাইলে বদলে যায় —
     # পোস্টার-চেঞ্জ সিস্টেমেরই ফাইল-ভার্সন (কোড → প্যানেল → সেভ → অটো-রিপ্লেস)।
     replace_msg = None
-    replace_code = str(movie_data.pop("replace_code", "") or "").strip().upper()
-    if replace_code:
+    # 🔧 v2: বট এখন প্রতিটা কোয়ালিটির আলাদা আলাদা কোড দেয় — তাই বক্সে একাধিক কোডও চলবে
+    # (স্পেস/কমা/সেমিকোলন/নতুন-লাইন দিয়ে আলাদা করা); পুরনো ফরম্যাটের (এক কোডে একাধিক ফাইল) সেশনও এখনো কাজ করবে।
+    replace_raw = str(movie_data.pop("replace_code", "") or "").strip().upper()
+    if replace_raw:
         if not doc: raise HTTPException(status_code=404, detail="Movie not found")
-        sess = await db.file_replace.find_one({"code": replace_code, "status": "pending"})
-        if not sess:
-            raise HTTPException(status_code=400, detail="কোড পাওয়া যায়নি বা আগেই ব্যবহার হয়ে গেছে — বটে আবার /qualitychange দিন")
-        if (sess.get("title") or "").strip().lower() != (doc.get("title") or "").strip().lower():
-            raise HTTPException(status_code=400, detail="এই কোড অন্য মুভির ('" + str(sess.get("title") or "") + "') — টাইটেল মিলছে না")
-        _rep, _add = 0, []
-        for _f in (sess.get("files") or []):
-            q_new = str(_f.get("quality") or "").strip()
-            if not q_new or not _f.get("file_id"): continue
-            _qn = _norm_quality_label(q_new)
-            _same_ids = []
-            async for _d2 in db.movies.find({"title": doc["title"]}, {"quality": 1}):
-                if _norm_quality_label(_d2.get("quality")) == _qn: _same_ids.append(_d2["_id"])
-            if _same_ids:
-                # 🔁 ওই কোয়ালিটির পুরনো (ভুল) ফাইল → নতুন আসল ফাইল; ইউজার এখন থেকে এটাই পাবে
-                await db.movies.update_many({"_id": {"$in": _same_ids}}, {"$set": {
-                    "file_id": _f["file_id"], "file_type": _f.get("file_type") or "video",
-                    "file_replaced_at": datetime.datetime.utcnow(), "replaced_code": replace_code}})
-                _rep += 1
-            else:
-                # ➕ ওই কোয়ালিটি আগে ছিল না — নতুন কোয়ালিটি হিসেবে যোগ হবে
-                await db.movies.insert_one({"title": doc["title"], "quality": q_new,
-                    "photo_id": doc.get("photo_id"), "file_id": _f["file_id"],
-                    "file_type": _f.get("file_type") or "video", "year": doc.get("year", "N/A"),
-                    "categories": doc.get("categories") or [], "clicks": 0, "views": 0,
-                    "created_at": datetime.datetime.utcnow(), "added_via": "quality_change"})
-                _add.append(q_new)
-        await db.file_replace.update_one({"_id": sess["_id"]}, {"$set": {
-            "status": "applied", "applied_at": datetime.datetime.utcnow(),
-            "applied_title": doc.get("title"), "replaced": _rep, "added": _add}})
-        replace_msg = ("📁 ফাইল রিপ্লেস সফল — " + str(_rep) + "টা কোয়ালিটির ফাইল বদলাল"
-                       + (" • নতুন যোগ: " + ", ".join(_add) if _add else "")
-                       + " — অ্যাপে এখন থেকে সঠিক ফাইলই যাবে ✅")
+        codes = [c for c in re.split(r"[\s,;]+", replace_raw) if c]
+        ok_codes, skipped = [], []
+        _rep_total, _add_all = 0, []
+        for replace_code in codes:
+            sess = await db.file_replace.find_one({"code": replace_code, "status": "pending"})
+            if not sess:
+                skipped.append(replace_code + " (পাওয়া যায়নি/আগেই ব্যবহৃত)"); continue
+            if (sess.get("title") or "").strip().lower() != (doc.get("title") or "").strip().lower():
+                skipped.append(replace_code + " (অন্য মুভির — " + str(sess.get("title") or "") + ")"); continue
+            # নতুন ফরম্যাট: এক সেশন = এক ফাইল (quality/file_id); পুরনো ফরম্যাট: এক সেশনে files-লিস্ট
+            _files = list(sess.get("files") or [])
+            _single = {"quality": sess.get("quality"), "file_id": sess.get("file_id"), "file_type": sess.get("file_type")}
+            if _single.get("file_id"): _files.append(_single)
+            _rep, _add = 0, []
+            for _f in _files:
+                q_new = str(_f.get("quality") or "").strip()
+                if not q_new or not _f.get("file_id"): continue
+                _qn = _norm_quality_label(q_new)
+                _same_ids = []
+                async for _d2 in db.movies.find({"title": doc["title"]}, {"quality": 1}):
+                    if _norm_quality_label(_d2.get("quality")) == _qn: _same_ids.append(_d2["_id"])
+                if _same_ids:
+                    # 🔁 ওই কোয়ালিটির পুরনো (ভুল) ফাইল → নতুন আসল ফাইল; ইউজার এখন থেকে এটাই পাবে
+                    await db.movies.update_many({"_id": {"$in": _same_ids}}, {"$set": {
+                        "file_id": _f["file_id"], "file_type": _f.get("file_type") or "video",
+                        "file_replaced_at": datetime.datetime.utcnow(), "replaced_code": replace_code}})
+                    _rep += 1
+                else:
+                    # ➕ ওই কোয়ালিটি আগে ছিল না — নতুন কোয়ালিটি হিসেবে যোগ হবে
+                    await db.movies.insert_one({"title": doc["title"], "quality": q_new,
+                        "photo_id": doc.get("photo_id"), "file_id": _f["file_id"],
+                        "file_type": _f.get("file_type") or "video", "year": doc.get("year", "N/A"),
+                        "categories": doc.get("categories") or [], "clicks": 0, "views": 0,
+                        "created_at": datetime.datetime.utcnow(), "added_via": "quality_change"})
+                    _add.append(q_new)
+            await db.file_replace.update_one({"_id": sess["_id"]}, {"$set": {
+                "status": "applied", "applied_at": datetime.datetime.utcnow(),
+                "applied_title": doc.get("title"), "replaced": _rep, "added": _add}})
+            ok_codes.append(replace_code); _rep_total += _rep; _add_all += _add
+        if ok_codes:
+            replace_msg = ("📁 ফাইল রিপ্লেস সফল — " + str(_rep_total) + "টা কোয়ালিটির ফাইল বদলাল"
+                           + (" • নতুন যোগ: " + ", ".join(_add_all) if _add_all else "")
+                           + (" • ⚠️ বাদ গেছে: " + "; ".join(skipped) if skipped else "")
+                           + " — অ্যাপে এখন থেকে সঠিক ফাইলই যাবে ✅")
+        elif skipped:
+            raise HTTPException(status_code=400, detail="কোনো কোডই কাজ করেনি — " + "; ".join(skipped) + " — বটে আবার /qualitychange দিয়ে নতুন কোড নিন")
 
     had_tag = "tag" in movie_data
     if had_tag:
@@ -5244,40 +5272,89 @@ async def fallback_photoid(m: types.Message):
     await m.answer("⚠️ শুধুমাত্র <b>ছবি (Photo)</b> পাঠান, অথবা বাতিল করতে /cancel লিখুন।", parse_mode="HTML")
 
 # ==========================================
-# 🔧 7.10 ফাইল/কোয়ালিটি চেঞ্জ সিস্টেম (মালিকের সবচেয়ে গুরুত্বপূর্ণ নতুন নির্দেশ):
-# "আমরা মানুষ, ভুল হয়" — আপলোডের সময় ভুল কোয়ালিটিতে ভুল মুভির ফাইল বসে গেলে এখন সহজে ঠিক করা যাবে:
-#   ১) বটে /qualitychange দিন → বট বলবে "আপনার মুভি টাইটেল দিন"
-#   ২) মুভির পুরো টাইটেল পেস্ট করুন → বট ডিটেক্ট করে নিবে
-#   ৩) সঠিক ফাইলগুলো শেয়ার করুন (আনলিমিটেড) — কোয়ালিটি ফাইলনাম থেকে অটো-ডিটেক্ট (480p/720p/1080p...)
-#   ৪) প্রতি ফাইলের পর "আরো ফাইল শেয়ার করতে চান?" — সব দিয়ে গেলে ✅ পরবর্তী
-#   ৫) "সবকিছু ঠিক আছে?" → ✅ ঠিক আছে → বট একটা কোড দিবে
-#   ৬) অ্যাডমিন প্যানেল → মুভি → এডিট → "📁 ফাইল রিপ্লেস" বক্সে কোড বসিয়ে সেভ →
+# 🔧 7.10 ফাইল/কোয়ালিটি চেঞ্জ সিস্টেম v2 — সিম্পল ফ্লো (মালিকের নতুন নির্দেশ, স্ক্রিনশট ১-৩-এর সমস্যা ফিক্স):
+# আগের ভার্সনে "পরবর্তী/বাতিল" বাটন বারবার চাপতে হতো, একসাথে ৩টা ফাইল দিলে বট মাঝপথে আটকে যেত,
+# ৪৮ ঘণ্টা পরে মেয়াদোত্তীর্ণ-বাটন এররও আসত। নতুন সিস্টেমে কোনো বাটনই নেই — একবারে সিম্পল:
+#   ১) বটে /qualitychange দিন → বট বলবে "আপনার মুভির টাইটেল দিন"
+#   ২) টাইটেল পেস্ট করুন — "রামায়ণ 2026"-এর মতো নাম+সাল দিলেও হবে → বট নিজে ডিটেক্ট করে নেয়;
+#      হুবহু না মিললে কাছাকাছি মুভিগুলোর নাম্বার-লিস্ট দেখায় — নাম্বার লিখে বেছে নিলেই সেট হয়ে যাবে
+#   ৩) বট বলবে "সব ফাইল একসাথে শেয়ার করুন" — ১টা/৩টা/১০টা যা খুশি, একসাথে (অ্যালবাম) দেওয়া যাবে
+#   ৪) প্রতিটা ফাইলের কোয়ালিটি অটো-ডিটেক্ট হবে (480p/720p/1080p...); ফাইল আসা বন্ধ হওয়ার ~৮ সেকেন্ড পর
+#      বট নিজে থেকেই প্রতিটা কোয়ালিটির আলাদা আলাদা রিপ্লেস-কোড দিয়ে দিবে — কোনো পরবর্তী/বাতিল বাটন নেই
+#   ৫) অ্যাডমিন প্যানেল → মুভি → এডিট → "📁 ফাইল রিপ্লেস" বক্সে কোড(গুলো) বসিয়ে সেভ →
 #      ওই কোয়ালিটির পুরনো ভুল ফাইল অটোমেটিক রিপ্লেস (পোস্টার-চেঞ্জ সিস্টেমের মতোই, পুরো কন্ট্রোল মালিকের হাতে)
+# 🛡 অ্যালবাম-সেফ: প্রতিটা ফাইল আসার সাথে সাথে বাফারে জমে, ডিবাউন্স-টাইমার রিসেট হয়; শেষ ফাইলের ৮
+#   সেকেন্ড পর একবারেই কোড-মেসেজ — তাই একসাথে ৩টা ফাইল দিলেও বট আর মাঝপথে আটকাবে না,
+#   বাটন-মেয়াদ (৪৮ ঘণ্টা) এররও আর আসবে না।
 # ==========================================
-def _qc_kb():
-    """🔧 ফাইল-চেঞ্জ সেশনের বাটন — পরবর্তী + বাতিল"""
-    kb = InlineKeyboardBuilder()
-    kb.row(types.InlineKeyboardButton(text="✅ পরবর্তী → কোড নিন", callback_data="qc_next"))
-    kb.row(types.InlineKeyboardButton(text="❌ বাতিল করুন", callback_data="qc_cancel"))
-    return kb.as_markup()
+QC_FINALIZE_DELAY = 8.0   # শেষ ফাইলের কত সেকেন্ড পর অটো-ফাইনাল (কোড-ইস্যু) হবে
+_qc_locks: dict = {}      # chat_id -> asyncio.Lock — অ্যালবামের একাধিক আপডেট সিরিয়াল রাখতে
+_qc_timers: dict = {}     # chat_id -> asyncio.Task — ডিবাউন্স ফাইনালাইজ-টাইমার
 
-def _qc_confirm_kb():
-    kb = InlineKeyboardBuilder()
-    kb.row(types.InlineKeyboardButton(text="✅ ঠিক আছে — কোড দিন", callback_data="qc_confirm"))
-    kb.row(types.InlineKeyboardButton(text="❌ বাতিল করুন", callback_data="qc_cancel"))
-    return kb.as_markup()
+def _qc_reset(chat_id):
+    """চলমান ডিবাউন্স-টাইমার বাতিল (নতুন ফাইল এলে আবার শুরু হবে)"""
+    t = _qc_timers.pop(chat_id, None)
+    if t and not t.done():
+        try: t.cancel()
+        except Exception: pass
+
+def _qc_new_file_doc(m: types.Message) -> dict:
+    """আপলোড-সিস্টেমের মতোই ফাইল-ডক (file_id + টাইপ); কোয়ালিটি ডিটেক্ট না হলে None থাকবে"""
+    ftype = "video" if m.video else "document"
+    name = ""
+    if m.document is not None and getattr(m.document, "file_name", None): name = str(m.document.file_name)
+    elif m.video is not None and getattr(m.video, "file_name", None): name = str(m.video.file_name)
+    if not name and getattr(m, "caption", None): name = str(m.caption)
+    return {"quality": _detect_quality_from(m), "file_id": (m.video.file_id if m.video else m.document.file_id),
+            "file_type": ftype, "fname": name[:70]}
 
 @dp.message(Command("qualitychange", "filechange", "moviechange"))
 async def qualitychange_cmd(m: types.Message, state: FSMContext):
-    """🔧 ভুল ফাইল রিপ্লেস সেশন শুরু — প্রথম ধাপ: মুভির পুরো টাইটেল"""
+    """🔧 ভুল ফাইল রিপ্লেস সেশন শুরু — প্রথম ধাপ: মুভির টাইটেল (বাটন-মুক্ত সিম্পল সিস্টেম)"""
     if m.from_user.id not in admin_cache: return
+    _qc_reset(m.chat.id)
     await state.clear()
     await state.set_state(AdminStates.waiting_for_qc_title)
     await m.answer(
         "🔧 <b>ফাইল/কোয়ালিটি চেঞ্জ সিস্টেম</b>\n\n"
-        "📝 যে মুভি/সিরিজের ভুল ফাইল ঠিক করতে চান, তার <b>পুরো টাইটেলটা</b> লিখে পাঠান —\n"
-        "অ্যাপে যেভাবে টাইটেল আছে হুবহু কপি-পেস্ট করুন, আমি ডিটেক্ট করে নিব।\n\n"
+        "📝 যে মুভি/সিরিজের ভুল ফাইল ঠিক করতে চান, তার <b>টাইটেলটা</b> লিখে পাঠান —\n"
+        "পুরো টাইটেল হোক বা নামের সাথে সাল (যেমন: <b>রামায়ণ 2026</b>) — যেভাবে দিবেন, আমি ডিটেক্ট করে নিব।\n\n"
         "❌ বাতিল করতে /cancel লিখুন।", parse_mode="HTML")
+
+async def _qc_found_movie(m: types.Message, state: FSMContext, title: str):
+    """✅ মুভি ডিটেক্ট হয়ে গেলে — ফাইল-শেয়ার ধাপে যাওয়া (কোনো বাটন নেই)"""
+    quals = []
+    async for _d in db.movies.find({"title": title}, {"quality": 1, "_id": 0}):
+        quals.append(str(_d.get("quality") or "HD"))
+    await state.update_data(qc_title=title, qc_files=[], qc_choices=None)
+    await state.set_state(AdminStates.waiting_for_qc_file)
+    _qc_reset(m.chat.id)
+    await m.answer(
+        "✅ <b>ডিটেক্ট হয়েছে:</b> 🎬 <b>" + title + "</b>\n"
+        "📁 এই মুহূর্তে আছে: " + (", ".join(quals) if quals else "—") + "\n\n"
+        "📥 এবার <b>সঠিক ফাইলগুলো একসাথে শেয়ার করুন</b> (ভিডিও/ডকুমেন্ট) — একটা দিন বা একসাথে ৩-১০টা (অ্যালবাম) দিন, <b>যত খুশি</b>।\n"
+        "🤖 কোয়ালিটি ফাইলের নাম/ক্যাপশন থেকে <b>অটোমেটিক ডিটেক্ট</b> হবে (480p / 720p / 1080p...)।\n\n"
+        "⏱ <b>শেষ ফাইলের ~৮ সেকেন্ড পর</b> আমি নিজে থেকেই প্রতিটা কোয়ালিটির <b>আলাদা আলাদা রিপ্লেস-কোড</b> দিয়ে দিব — "
+        "কোনো পরবর্তী/বাতিল বাটন চাপতে হবে না।\n"
+        "❌ বাতিল করতে /cancel লিখুন।", parse_mode="HTML")
+
+async def _qc_suggest_movies(m: types.Message, state: FSMContext, raw: str, rows: list):
+    """🔎 হুবহু না মিললে কাছাকাছি মুভিগুলোর নাম্বার-লিস্ট — ইউজার নাম্বার লিখলেই সেট (ভুল মুভিতে ফাইল যাওয়া আটকাতে)"""
+    choices = []
+    lines = []
+    for i, r in enumerate(rows[:5], 1):
+        t = str(r.get("title") or "")
+        if not t: continue
+        choices.append(t)
+        lines.append(str(i) + ". 🎬 <b>" + t + "</b>" + ((" (" + str(r.get("year")) + ")") if r.get("year") and str(r.get("year")) != "N/A" else ""))
+    if not choices:
+        await m.answer("❌ এই নামে কোনো মুভি/সিরিজ পাওয়া যায়নি।\n\nটাইটেলটা ঠিক করে আবার পাঠান, অথবা /cancel দিন।", parse_mode="HTML")
+        return
+    await state.update_data(qc_choices=choices, qc_files=[], qc_title=None)
+    await m.answer(
+        "❓ হুবহু এই টাইটেল পাওয়া যায়নি — তবে কাছাকাছি এগুলো পাওয়া গেছে:\n\n" + "\n".join(lines) +
+        "\n\n🔢 <b>কোন মুভির ফাইল বদলাবেন, সেটার নাম্বারটা লিখুন</b> (যেমন: 1)।\n"
+        "নাকি টাইটেলটা আবার নতুন করে পেস্ট করুন। বাতিল করতে /cancel।", parse_mode="HTML")
 
 @dp.message(AdminStates.waiting_for_qc_title, F.text)
 async def receive_qc_title(m: types.Message, state: FSMContext):
@@ -5285,140 +5362,217 @@ async def receive_qc_title(m: types.Message, state: FSMContext):
     if raw.startswith("/"):
         await m.answer("⚠️ আগে মুভির <b>টাইটেল</b> লিখুন (অথবা /cancel দিয়ে বাতিল করুন)।", parse_mode="HTML")
         return
-    doc = await db.movies.find_one({"title": {"$regex": "^" + re.escape(raw) + "$", "$options": "i"}}, sort=[("created_at", -1)])
-    if not doc:
-        # হুবহু না মিললে কাছাকাছি সাজেশন দেখায় — ভুল মুভিতে ফাইল গিয়ে বসা আটকাতে হুবহু মিল ছাড়া আগে নয়
-        try: sugg = await search_movies_smart(raw, limit=1, enforce_digits=False)
-        except Exception: sugg = []
-        if sugg and sugg[0].get("title"):
-            await m.answer(
-                "⚠️ হুবহু এই টাইটেল পাওয়া যায়নি। তবে কাছাকাছি পাওয়া গেছে:\n\n"
-                "🎬 <b>" + str(sugg[0]["title"]) + "</b>\n\n"
-                "এটাই হলে এই টাইটেলটা হুবহু কপি করে আবার পাঠান (হুবহু মিল ছাড়া রিপ্লেস চলবে না)।",
-                parse_mode="HTML")
-            return
-        await m.answer("❌ এই নামে কোনো মুভি/সিরিজ পাওয়া যায়নি।\n\nটাইটেলটা হুবহু কপি-পেস্ট করে আবার পাঠান, অথবা /cancel দিন।", parse_mode="HTML")
-        return
-    title = doc["title"]
-    quals = []
-    async for _d in db.movies.find({"title": title}, {"quality": 1, "_id": 0}):
-        quals.append(str(_d.get("quality") or "HD"))
-    await state.update_data(qc_title=title, qc_files=[])
-    await state.set_state(AdminStates.waiting_for_qc_file)
-    await m.answer(
-        "✅ <b>ডিটেক্ট হয়েছে:</b> 🎬 <b>" + title + "</b>\n"
-        "📁 এই মুহূর্তে আছে: " + (", ".join(quals) if quals else "—") + "\n\n"
-        "📥 এবার <b>সঠিক ফাইলগুলো শেয়ার করুন</b> (ভিডিও/ডকুমেন্ট) — <b>আনলিমিটেড</b> ফাইল দেওয়া যাবে।\n"
-        "🤖 কোয়ালিটি ফাইলের নাম/ক্যাপশন থেকে <b>অটোমেটিক ডিটেক্ট</b> হবে (480p / 720p / 1080p...)।\n\n"
-        "সব ফাইল দিয়ে গেলে নিচের <b>✅ পরবর্তী</b> বাটনে চাপুন।", parse_mode="HTML")
-
-async def _qc_append_and_ask(m: types.Message, state: FSMContext, fdoc: dict):
-    """🔧 নতুন ফাইল সেশনে জমা + একই স্ট্যাটাস-মেসেজ আপডেট — 'আরো ফাইল শেয়ার করতে চান?'"""
     data = await state.get_data()
-    files = data.get("qc_files") or []
-    q = str(fdoc.get("quality") or "").strip()
-    replaced = False
-    for i, x in enumerate(files):
-        if _norm_quality_label(x.get("quality")) == _norm_quality_label(q):
-            files[i] = fdoc; replaced = True; break
-    if not replaced: files.append(fdoc)
-    files = _sorted_upload_files(files)
-    await state.update_data(qc_files=files)
-    lst = "\n".join("• <b>" + str(x.get("quality")) + "</b>" for x in files)
-    await m.answer(
-        ("🔄 <b>Download " + q + "</b> — এই কোয়ালিটির ফাইলটা সেশনে <b>আপডেট</b> হলো (আগেরটার বদলে নতুনটা জমা)।" if replaced
-         else "✅ <b>Download " + q + "</b> — ফাইলটা নিয়ে নেওয়া হয়েছে (কোয়ালিটি অটো-ডিটেক্ট)।") +
-        "\n\n📁 এখন পর্যন্ত জমা:\n" + lst +
-        "\n\n🤔 <b>আপনি কি আরো ফাইল শেয়ার করতে চান?</b>\n"
-        "• থাকলে পরের ফাইলটা এখনই পাঠান (আনলিমিটেড)\n"
-        "• সব দিয়ে গেলে নিচের <b>✅ পরবর্তী</b> বাটনে চাপুন",
-        parse_mode="HTML", reply_markup=_qc_kb())
+    choices = data.get("qc_choices") or []
+    if choices and raw.isdigit() and 1 <= int(raw) <= len(choices):
+        # 🔢 সাজেশন-লিস্ট থেকে নাম্বার-বাছাই — সরাসরি ফাইল-ধাপে
+        await _qc_found_movie(m, state, choices[int(raw) - 1])
+        return
+    # ১) হুবহু মিল (কেস-ইনসেনসিটিভ) — সবচেয়ে নিরাপদ পথ
+    doc = await db.movies.find_one({"title": {"$regex": "^" + re.escape(raw) + "$", "$options": "i"}}, sort=[("created_at", -1)])
+    if doc:
+        await _qc_found_movie(m, state, doc["title"])
+        return
+    # ২) নাম+সাল ডিটেক্ট — "রামায়ণ 2026" / "Ramayana (2026)" টাইপ ইনপুট: সাল আলাদা করে নামে খোঁজা,
+    #    সাল মেলা ক্যান্ডিডেটকে অগ্রাধিকার (সাল না মিললেও নামের লিস্ট দেখাবে — ভুল মুভিতে ফাইল যাবে না)
+    try:
+        rows = await search_movies_smart(raw, limit=6, enforce_digits=False)
+    except Exception:
+        rows = []
+    myear = re.search(r"\b(19|20)\d{2}\b", raw)
+    if rows and myear:
+        y = myear.group(0)
+        matched = [r for r in rows if str(r.get("year") or "") == y]
+        if len(matched) == 1:
+            await _qc_found_movie(m, state, matched[0]["title"])
+            return
+        if matched: rows = matched
+    if len(rows) == 1 and rows[0].get("title"):
+        await _qc_found_movie(m, state, rows[0]["title"])
+        return
+    if rows:
+        await _qc_suggest_movies(m, state, raw, rows)
+        return
+    # ৩) কিছুই না মিললে — নাম-অংশ রেখে আরেকবার ('Ramayana (2026) Hindi...' এর বদলে 'Ramayana')
+    if myear:
+        base = re.sub(r"\b(19|20)\d{2}\b", " ", raw)
+        base = re.sub(r"[\(\)\-_.]+", " ", base).strip()
+        if base and len(base) >= 2:
+            try: rows2 = await search_movies_smart(base, limit=6, enforce_digits=False)
+            except Exception: rows2 = []
+            if len(rows2) == 1 and rows2[0].get("title"):
+                await _qc_found_movie(m, state, rows2[0]["title"])
+                return
+            if rows2:
+                await _qc_suggest_movies(m, state, base, rows2)
+                return
+    await m.answer("❌ এই নামে কোনো মুভি/সিরিজ পাওয়া যায়নি।\n\nটাইটেলটা ঠিক করে আবার পাঠান (নাম+সাল দিলেও হবে), অথবা /cancel দিন।", parse_mode="HTML")
+
+async def _qc_ack(m: types.Message, files: list, just: dict):
+    """প্রতিটা ফাইল নেওয়ার ছোট কনফার্মেশন — বাটন নেই, কাউন্টসহ এক লাইন"""
+    n = len(files)
+    q = str(just.get("quality") or "").strip()
+    if q:
+        txt = "✅ <b>Download " + q + "</b> — ফাইলটা নিয়ে নেওয়া হয়েছে (কোয়ালিটি অটো-ডিটেক্ট) • এখন পর্যন্ত জমা: " + str(n) + "টা"
+    else:
+        txt = "📥 ফাইলটা নেওয়া হয়েছে • এখন পর্যন্ত জমা: " + str(n) + "টা (একটা ফাইলের কোয়ালিটি এখনো বোঝা যায়নি — শেষে জিজ্ঞেস করব)"
+    txt += "\n⏱ আরো ফাইল থাকলে এখনই পাঠান — শেষ ফাইলের ~৮ সেকেন্ড পর কোডগুলো নিজে থেকেই আসবে।"
+    await m.answer(txt, parse_mode="HTML")
+
+async def _qc_handle_file(m: types.Message, state: FSMContext):
+    """📥 ফাইল বাফারে জমা + ডিবাউন্স-টাইমার রিসেট — অ্যালবাম/একসাথে-৩টা ফাইলও ধারাবাহিকভাবে নেয়"""
+    chat_id = m.chat.id
+    lock = _qc_locks.setdefault(chat_id, asyncio.Lock())
+    async with lock:
+        fdoc = _qc_new_file_doc(m)
+        data = await state.get_data()
+        files = list(data.get("qc_files") or [])
+        files.append(fdoc)
+        await state.update_data(qc_files=files)
+        await _qc_ack(m, files, fdoc)
+    # 🕒 টাইমার রিসেট — শেষ ফাইলের ৮ সেকেন্ড পর ফাইনাল
+    _qc_reset(chat_id)
+    _qc_timers[chat_id] = asyncio.create_task(_qc_finalize_later(chat_id, state))
+
+async def _qc_finalize_later(chat_id, state: FSMContext):
+    try:
+        await asyncio.sleep(QC_FINALIZE_DELAY)
+    except asyncio.CancelledError:
+        return
+    try:
+        await _qc_finalize(chat_id, state)
+    except Exception as e:
+        try: await bot.send_message(chat_id, "⚠️ সেশন ফাইনাল করতে সমস্যা হলো: " + str(e)[:120])
+        except Exception: pass
+
+async def _qc_finalize(chat_id, state: FSMContext):
+    """🎉 অটো-ফাইনাল (কোনো বাটন নেই): সব ফাইলের কোয়ালিটি জানা থাকলে সরাসরি কোড-ইস্যু;
+    অজানা কোয়ালিটি থাকলে শুধু সেইগুলোর লেবেল জিজ্ঞেস করে, লিখে দিলেই কোড চলে আসবে"""
+    lock = _qc_locks.setdefault(chat_id, asyncio.Lock())
+    async with lock:
+        data = await state.get_data()
+        title = str(data.get("qc_title") or "")
+        files = list(data.get("qc_files") or [])
+        if not files or not title:
+            return  # সেশন মাঝপথে বাতিল হয়েছে — কিছু করার নেই
+        unknown = [f for f in files if not str(f.get("quality") or "").strip()]
+        if unknown:
+            await state.update_data(qc_files=files)
+            await state.set_state(AdminStates.waiting_for_qc_quality)
+            lst = "\n".join("• " + str(f.get("fname") or "ফাইল") for f in unknown)
+            await bot.send_message(chat_id,
+                "🤔 <b>" + str(len(unknown)) + "টা ফাইলের কোয়ালিটি ফাইলনাম/ক্যাপশন থেকে বোঝা যায়নি:</b>\n" + lst +
+                "\n\n✍️ এবার <b>শুধু কোয়ালিটি-লেবেলগুলো</b> একটা একটা করে লিখে পাঠান (যেমন: 480p) —\n"
+                "সবগুলো লিখে দিলেই সাথে সাথে রিপ্লেস-কোড তৈরি হয়ে যাবে।", parse_mode="HTML")
+            return
+        await _qc_emit_codes(chat_id, state, title, files)
+
+async def _qc_emit_codes(chat_id, state: FSMContext, title: str, files: list):
+    """🔐 প্রতিটা ফাইলের জন্য আলাদা আলাদা রিপ্লেস-কোড — '480p তে যায় এই কোডটা বসান...' ফরম্যাটে"""
+    blocks, used_q = [], {}
+    ok_any = False
+    for f in files:
+        q = str(f.get("quality") or "HD").strip()
+        code = "QC-" + secrets.token_hex(3).upper()
+        try:
+            await db.file_replace.insert_one({"code": code, "title": title, "admin_id": chat_id,
+                                              "quality": q, "file_id": f.get("file_id"),
+                                              "file_type": f.get("file_type") or "video",
+                                              "status": "pending", "created_at": datetime.datetime.utcnow()})
+            ok_any = True
+        except Exception:
+            code = None
+        qn = _norm_quality_label(q)
+        used_q[qn] = used_q.get(qn, 0) + 1
+        if code:
+            blocks.append("▪️ <b>" + q + "</b> তে যায় — এই কোডটা বসান:\n<code>" + code + "</code>")
+        else:
+            blocks.append("▪️ <b>" + q + "</b> — ⚠️ কোড সেভ করা যায়নি, আবার চেষ্টা করুন")
+    await state.clear()
+    _qc_reset(chat_id)
+    dup_note = ""
+    if any(v > 1 for v in used_q.values()):
+        dup_note = "\n\nℹ️ একই কোয়ালিটির একাধিক ফাইল দেওয়া হয়েছে — যেকোনো একটা কোড বসালেই সেই কোয়ালিটি বদলে যাবে (সবগুলো বসালে শেষেরটাই থাকবে)।"
+    await bot.send_message(chat_id,
+        "🎉 <b>সব রেডি!</b> 🎬 <b>" + title + "</b>\n\n🔐 <b>আপনার ফাইল-রিপ্লেস কোডগুলো:</b>\n\n" +
+        "\n\n".join(blocks) + dup_note +
+        "\n\n📌 <b>এখন যা করবেন:</b>\n"
+        "অ্যাডমিন প্যানেল → <b>মুভি</b> ট্যাব → এই মুভির <b>এডিট</b> → নিচের <b>📁 ফাইল রিপ্লেস</b> বক্সে কোডটা বসিয়ে <b>সেভ</b> চাপুন —\n"
+        "যে কোয়ালিটির কোড বসাবেন, সেই কোয়ালিটির পুরনো ভুল ফাইল অটোমেটিক বদলে নতুন ফাইল বসে যাবে — "
+        "ইউজার এখন থেকে ডাউনলোড করলে আসল ফাইলটাই পাবে ✅\n\n"
+        "💡 সবগুলো কোড একসাথেও বসাতে পারবেন (স্পেস/কমা দিয়ে আলাদা করুন)।\n"
+        "⏳ প্রতিটা কোড একবারই ব্যবহার করা যাবে।", parse_mode="HTML")
 
 @dp.message(AdminStates.waiting_for_qc_file, F.content_type.in_({'video', 'document'}))
 async def receive_qc_file(m: types.Message, state: FSMContext):
-    """🔧 সঠিক ফাইল নেওয়া — কোয়ালিটি অটো-ডিটেক্ট (আগের আপলোড-সিস্টেমের একই ডিটেক্টর)"""
-    ftype = "video" if m.video else "document"
-    fdoc = {"quality": "", "file_id": (m.video.file_id if m.video else m.document.file_id), "file_type": ftype}
-    q = _detect_quality_from(m)
-    if not q:
-        await state.update_data(qc_pending_file=fdoc)
-        await state.set_state(AdminStates.waiting_for_qc_quality)
-        await m.answer(
-            "🤔 ফাইলের নাম/ক্যাপশন থেকে কোয়ালিটি বোঝা যায়নি।\n\n"
-            "✍️ এই ফাইলের <b>কোয়ালিটি/লেবেলটা লিখে পাঠান</b> (যেমন: 480p / 720p / EP 5 / Season 1 Combined)।",
-            parse_mode="HTML")
-        return
-    fdoc["quality"] = q
-    await _qc_append_and_ask(m, state, fdoc)
-
-@dp.message(AdminStates.waiting_for_qc_quality, F.text)
-async def receive_qc_quality(m: types.Message, state: FSMContext):
-    q = (m.text or "").strip()
-    if not q or q.startswith("/"):
-        await m.answer("⚠️ কোয়ালিটি/লেবেল <b>লিখুন</b> (যেমন: 480p), অথবা /cancel দিন।", parse_mode="HTML")
-        return
-    data = await state.get_data()
-    fdoc = data.get("qc_pending_file") or {}
-    fdoc["quality"] = q
-    await state.update_data(qc_pending_file=None)
-    await state.set_state(AdminStates.waiting_for_qc_file)
-    await _qc_append_and_ask(m, state, fdoc)
-
-@dp.callback_query(AdminStates.waiting_for_qc_file, F.data == "qc_next")
-async def qc_next_cb(c: types.CallbackQuery, state: FSMContext):
-    """🔧 'পরবর্তী' → কনফার্মেশন: 'আপনি কি সবকিছু ঠিক আছে?'"""
-    data = await state.get_data()
-    files = data.get("qc_files") or []
-    if not files: return await c.answer("⚠️ আগে অন্তত ১টা ফাইল শেয়ার করুন!", show_alert=True)
-    lst = "\n".join("• <b>" + str(x.get("quality")) + "</b>" for x in files)
-    await c.message.edit_text(
-        "📋 <b>রিপ্লেস-সেশন সামারি</b>\n\n"
-        "🎬 <b>" + str(data.get("qc_title") or "") + "</b>\n" + lst +
-        "\n\n🧭 সেভ করলে এই কোয়ালিটিগুলোর পুরনো ফাইল <b>নতুন ফাইলে বদলে</b> যাবে "
-        "(একই কোয়ালিটি আগে না থাকলে নতুন যোগ হবে)।\n\n"
-        "❓ <b>আপনি কি সবকিছু ঠিক আছে লিখবেন?</b>", parse_mode="HTML", reply_markup=_qc_confirm_kb())
-    await c.answer()
-
-@dp.callback_query(AdminStates.waiting_for_qc_file, F.data == "qc_confirm")
-async def qc_confirm_cb(c: types.CallbackQuery, state: FSMContext):
-    """🔧 কনফার্ম → রিপ্লেস-কোড তৈরি (প্যানেলে বসানোর জন্য)"""
-    data = await state.get_data()
-    files = data.get("qc_files") or []
-    title = str(data.get("qc_title") or "")
-    if not files or not title: return await c.answer("⚠️ সেশন ডাটা পাওয়া যায়নি — আবার /qualitychange দিন।", show_alert=True)
-    code = "QC-" + secrets.token_hex(3).upper()
-    try:
-        await db.file_replace.insert_one({"code": code, "title": title, "admin_id": c.from_user.id,
-                                          "files": files, "status": "pending",
-                                          "created_at": datetime.datetime.utcnow()})
-    except Exception:
-        return await c.answer("⚠️ সেশন সেভ করা যায়নি — আবার চেষ্টা করুন।", show_alert=True)
-    await state.clear()
-    lst = "\n".join("• <b>" + str(x.get("quality")) + "</b>" for x in files)
-    await c.message.edit_text(
-        "🎉 <b>সব ঠিক!</b>\n\n🎬 <b>" + title + "</b>\n" + lst +
-        "\n\n🔐 আপনার <b>ফাইল-রিপ্লেস কোড</b>:\n\n<code>" + code + "</code>\n\n"
-        "📌 <b>এখন যা করবেন:</b>\n"
-        "১) অ্যাডমিন প্যানেল → <b>মুভি</b> ট্যাব → এই মুভির <b>এডিট</b> চাপুন\n"
-        "২) নিচের <b>📁 ফাইল রিপ্লেস</b> বক্সে উপরের কোডটা পেস্ট করুন\n"
-        "৩) <b>সেভ</b> চাপলেই ওই কোয়ালিটির পুরনো ভুল ফাইল অটোমেটিক বদলে নতুন ফাইল বসে যাবে —\n"
-        "    ইউজার এখন থেকে ডাউনলোড করলে আসল ফাইলটাই পাবে ✅\n\n"
-        "⏳ কোড একবারই ব্যবহার করা যাবে।", parse_mode="HTML")
-    await c.answer("✅ কোড তৈরি হয়েছে!")
-
-@dp.callback_query(AdminStates.waiting_for_qc_file, F.data == "qc_cancel")
-async def qc_cancel_cb(c: types.CallbackQuery, state: FSMContext):
-    await state.clear()
-    await c.message.edit_text("🚫 ফাইল-চেঞ্জ সেশন বাতিল হয়েছে। আবার শুরু করতে /qualitychange দিন।")
-    await c.answer("🚫 বাতিল")
+    """📥 সঠিক ফাইল নেওয়া — কোয়ালিটি অটো-ডিটেক্ট (আগের আপলোড-সিস্টেমের একই ডিটেক্টর)"""
+    await _qc_handle_file(m, state)
 
 @dp.message(AdminStates.waiting_for_qc_file)
 async def fallback_qc_file(m: types.Message):
-    await m.answer("⚠️ এই ধাপে <b>ভিডিও/ডকুমেন্ট ফাইল</b> পাঠান, অথবা নিচের <b>✅ পরবর্তী / ❌ বাতিল</b> বাটন চাপুন। (/cancel-ও চলে)", parse_mode="HTML")
+    # ফাইল ছাড়া অন্য কিছু (ছবি/স্টিকার/টেক্সট) — বাটন নেই, শুধু নরম ইঙ্গিত; /cancel আগেই হ্যান্ডেল হয়
+    if m.photo or m.sticker or m.audio or m.video_note:
+        await m.answer("⚠️ এই ধাপে <b>ভিডিও/ডকুমেন্ট ফাইল</b> পাঠান (একসাথে অনেকগুলাও চলবে)। বাতিল করতে /cancel।", parse_mode="HTML")
+    else:
+        await m.answer("📥 ফাইলগুলো পাঠাতে থাকুন (একসাথে যত খুশি) — শেষ ফাইলের ~৮ সেকেন্ড পর কোডগুলো নিজে থেকেই আসবে। বাতিল করতে /cancel।", parse_mode="HTML")
+
+@dp.message(AdminStates.waiting_for_qc_quality, F.text)
+async def receive_qc_quality(m: types.Message, state: FSMContext):
+    """✍️ অটো-ডিটেক্ট না হওয়া ফাইলের কোয়ালিটি — একটা একটা করে বসায়; সব বসলেই কোড-ইস্যু"""
+    q = (m.text or "").strip()
+    if not q or q.startswith("/"):
+        await m.answer("⚠️ কোয়ালিটি/লেবেল <b>লিখুন</b> (যেমন: 480p / EP 5), অথবা /cancel দিন।", parse_mode="HTML")
+        return
+    chat_id = m.chat.id
+    lock = _qc_locks.setdefault(chat_id, asyncio.Lock())
+    async with lock:
+        data = await state.get_data()
+        title = str(data.get("qc_title") or "")
+        files = list(data.get("qc_files") or [])
+        if not title or not files:
+            await m.answer("⚠️ সেশন ডাটা পাওয়া যায়নি — আবার /qualitychange দিন।", parse_mode="HTML")
+            return
+        idx = next((i for i, f in enumerate(files) if not str(f.get("quality") or "").strip()), -1)
+        if idx < 0:
+            await _qc_emit_codes(chat_id, state, title, files)
+            return
+        files[idx]["quality"] = q
+        remain = sum(1 for f in files if not str(f.get("quality") or "").strip())
+        if remain <= 0:
+            await state.update_data(qc_files=files)
+            await _qc_emit_codes(chat_id, state, title, files)
+        else:
+            await state.update_data(qc_files=files)
+            await m.answer("✅ <b>" + q + "</b> সেট হলো • আরো <b>" + str(remain) + "টা</b> ফাইলের কোয়ালিটি লিখুন।", parse_mode="HTML")
+
+@dp.message(AdminStates.waiting_for_qc_quality, F.content_type.in_({'video', 'document'}))
+async def qc_quality_stage_file(m: types.Message, state: FSMContext):
+    """📥 কোয়ালিটি-লেখার ধাপেও নতুন ফাইল এলে সেটাও নেবে (অ্যালবাম-মিক্স সেফ)"""
+    chat_id = m.chat.id
+    lock = _qc_locks.setdefault(chat_id, asyncio.Lock())
+    async with lock:
+        fdoc = _qc_new_file_doc(m)
+        data = await state.get_data()
+        title = str(data.get("qc_title") or "")
+        files = list(data.get("qc_files") or [])
+        if not title:
+            await m.answer("⚠️ সেশন ডাটা পাওয়া যায়নি — আবার /qualitychange দিন।", parse_mode="HTML")
+            return
+        files.append(fdoc)
+        await state.update_data(qc_files=files)
+        remain = sum(1 for f in files if not str(f.get("quality") or "").strip())
+        if remain <= 0:
+            await _qc_emit_codes(chat_id, state, title, files)
+        elif fdoc.get("quality"):
+            await m.answer("✅ <b>Download " + str(fdoc["quality"]) + "</b> — নিয়ে নেওয়া হয়েছে • এখন পর্যন্ত জমা: " + str(len(files)) + "টা।\n"
+                           "🤔 আরো <b>" + str(remain) + "টা</b> ফাইলের কোয়ালিটি লিখতে হবে।", parse_mode="HTML")
+        else:
+            await m.answer("📥 ফাইলটা নেওয়া হয়েছে (কোয়ালিটি বোঝা যায়নি) • আরো <b>" + str(remain) + "টা</b> ফাইলের কোয়ালিটি লিখুন।", parse_mode="HTML")
 
 @dp.message(AdminStates.waiting_for_qc_quality)
 async def fallback_qc_quality(m: types.Message):
     await m.answer("⚠️ কোয়ালিটি/লেবেল <b>টেক্সটে লিখুন</b> (যেমন: 480p), অথবা /cancel দিন।", parse_mode="HTML")
+
 
 # ==========================================
 # 🛡️ স্ট্যাবিলিটি-লেয়ার ৩: ফাইনাল ক্যাচ-অল হ্যান্ডলার
@@ -5456,9 +5610,9 @@ async def admin_state_catchall(m: types.Message, state: FSMContext):
         "upc photo": "<b>আপকামিং-পোস্টার ছবি</b> পাঠান",
         "upc title": "<b>আপকামিং মুভির নাম</b> লিখুন",
         "upc date": "<b>রিলিজ ডেট</b> লিখুন",
-        "qc title": "ফাইল-চেঞ্জ সেশনে আছেন — <b>মুভির পুরো টাইটেল</b> লিখুন (হুবহু কপি-পেস্ট)",
-        "qc file": "ফাইল-চেঞ্জ সেশনে আছেন — <b>সঠিক ভিডিও/ডকুমেন্ট ফাইল</b> পাঠান (আনলিমিটেড), সব দিলে <b>✅ পরবর্তী</b>",
-        "qc quality": "ফাইলের <b>কোয়ালিটি/লেবেল লিখুন</b> (যেমন: 480p / EP 5)",
+        "qc title": "ফাইল-চেঞ্জ সেশনে আছেন — <b>মুভির টাইটেল</b> লিখুন (নাম+সাল দিলেও ডিটেক্ট হবে)",
+        "qc file": "ফাইল-চেঞ্জ সেশনে আছেন — <b>সঠিক ভিডিও/ডকুমেন্ট ফাইল</b> পাঠান (একসাথে অনেকগুলাও চলবে); শেষ ফাইলের ৮ সেকেন্ড পর কোড নিজে থেকেই আসবে",
+        "qc quality": "যেসব ফাইলের কোয়ালিটি অটো-ডিটেক্ট হয়নি — <b>কোয়ালিটি/লেবেল লিখুন</b> (যেমন: 480p / EP 5)",
     }.get(step, "ওই ধাপের নির্দেশনা অনুযায়ী মেসেজ দিন")
     await m.answer(
         f"⚠️ আপনি এখন <b>{step}</b> ধাপে আছেন — {hint}।\n\n"
@@ -6345,19 +6499,28 @@ async def web_ui(request: Request):
             .upc-chip b { background: rgba(167, 139, 250, 0.18); border-radius: 99px; padding: 1px 7px; font-size: 10px; font-weight: 800; margin-left: 2px; color: #C4B5FD; }
             .upc-chip.active b { background: rgba(255, 255, 255, 0.3); color: #fff; }
 
-            /* 🆕 মুভি-পোস্টের "আরো কন্টেন্ট" রো (মালিকের নতুন নির্দেশ — রেফারেন্স অ্যাপের মতো):
-               ডাউনলোড-সেকশনের নিচে ক্যাটাগরি-ভিত্তিক আলাদা রো — হিন্দি ডাব ৫০, বাংলা ডাব ৫০,
-               ওয়েব সিরিজ ৩০, বাংলা ৫০... হরাইজন্টাল-স্ক্রল পোস্টার-কার্ড */
+            /* 🆕 মুভি-পোস্টের "আরো কন্টেন্ট" লিস্ট v2 (মালিকের নতুন নির্দেশ — লিস্ট-মোড):
+               ডাউনলোড-সেকশনের নিচে ক্যাটাগরি-ভিত্তিক মুভি-লিস্ট — পোস্টার-থাম্বনেইল + টাইটেল,
+               একটার নিচে আরেকটা (আগের হরাইজন্টাল পোস্টার-কার্ড-গ্রিড নয়);
+               হেডার ইংরেজি ক্যাটাগরি-নামে (Hindi Dub, Bangla Dub...), হেডারে ক্লিক = ওই ক্যাটাগরির পেজ */
             .mcr-wrap { margin-top: 18px; }
-            .mcr-head { font-size: 15px; font-weight: 900; color: #F1F5F9; margin: 0 0 10px 0; display: flex; align-items: center; gap: 8px; }
+            .mcr-head { font-size: 15px; font-weight: 900; color: #F1F5F9; margin: 0 0 10px 0; display: flex; align-items: center; gap: 8px; cursor: pointer; user-select: none; }
             .mcr-head i { color: #38BDF8; }
-            .mcr-row { display: flex; gap: 10px; overflow-x: auto; padding: 2px 15px 12px 15px; margin: 0 -15px; scroll-behavior: smooth; -webkit-overflow-scrolling: touch; }
-            .mcr-row::-webkit-scrollbar { display: none; }
-            .mcr-card { flex-shrink: 0; width: 104px; cursor: pointer; position: relative; }
-            .mcr-card img { width: 104px; height: 156px; object-fit: cover; border-radius: 10px; background: #0F172A; border: 1px solid rgba(56, 189, 248, 0.18); }
-            .mcr-card:active img { transform: scale(0.96); }
-            .mcr-title { font-size: 11px; font-weight: 800; color: #E2E8F0; margin-top: 7px; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-            .mcr-meta { font-size: 10px; color: #7C8DB5; margin-top: 3px; font-weight: 600; }
+            .mcr-head .mcr-head-txt { flex: 1; min-width: 0; }
+            .mcr-head .mcr-head-see { font-size: 11px; font-weight: 800; color: #7DD3FC; background: rgba(56, 189, 248, 0.12); border: 1px solid rgba(56, 189, 248, 0.32); border-radius: 99px; padding: 3px 10px; white-space: nowrap; }
+            .mcr-head .mcr-chev { color: #64748B; font-size: 12px; }
+            .mcr-head:active { opacity: 0.72; }
+            .mcr-list { display: flex; flex-direction: column; gap: 8px; }
+            .mcr-item { display: flex; align-items: center; gap: 10px; background: rgba(148, 163, 184, 0.07); border: 1px solid rgba(56, 189, 248, 0.16); border-radius: 12px; padding: 7px 10px; cursor: pointer; }
+            .mcr-item:active { transform: scale(0.985); background: rgba(148, 163, 184, 0.13); }
+            .mcr-thumbbox { position: relative; flex-shrink: 0; width: 56px; height: 82px; }
+            .mcr-thumb { width: 56px; height: 82px; object-fit: cover; border-radius: 8px; background: #0F172A; border: 1px solid rgba(56, 189, 248, 0.18); display: block; }
+            .mcr-thumbbox .mini-new { top: 3px; left: 3px; padding: 1.5px 5px; font-size: 7px; }
+            .mcr-info { flex: 1; min-width: 0; }
+            .mcr-name { font-size: 13px; font-weight: 800; color: #F1F5F9; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+            .mcr-sub { font-size: 10.5px; color: #7C8DB5; margin-top: 4px; font-weight: 600; display: flex; gap: 10px; flex-wrap: wrap; }
+            .mcr-go { color: #38BDF8; font-size: 12px; flex-shrink: 0; }
+            .mcr-end { text-align: center; color: #64748B; padding: 14px 0 6px; font-size: 11px; font-weight: 700; }
             .mcr-loading { text-align: center; color: #64748B; padding: 22px 0; font-size: 12px; font-weight: 600; }
 
         </style>
@@ -7155,9 +7318,10 @@ async def web_ui(request: Request):
                     <div class="ai-story-body" id="aiStoryBody" style="display:none;"></div>
                 </div>
 
-                <!-- 🆕 আরো কন্টেন্ট রো (মালিকের নতুন নির্দেশ — রেফারেন্স অ্যাপের মতো): ডাউনলোড ক্যাটাগরির নিচে
-                     ক্যাটাগরি-ভিত্তিক আলাদা রো — হিন্দি ডাব ৫০টা → বাংলা ডাব ৫০টা → ওয়েব সিরিজ ৩০টা →
-                     বাংলা ৫০টা → ইংলিশ → কে-ড্রামা → অ্যানিমে; স্ক্রল করলেই নতুন সেকশন আসবে (JS: loadMoreContent) -->
+                <!-- 🆕 আরো কন্টেন্ট লিস্ট v2 (মালিকের নতুন নির্দেশ — লিস্ট-মোড): ডাউনলোড ক্যাটাগরির নিচে
+                     ক্যাটাগরি-ভিত্তিক মুভি-লিস্ট — পোস্টার-থাম্বনেইল + টাইটেল একটার নিচে আরেকটা;
+                     সব ক্যাটাগরি ২০টা করে র‍্যান্ডম; ইংরেজি হেডার (Hindi Dub, Bangla Dub...) — হেডারে ক্লিক করলে
+                     ওই ক্যাটাগরির পেজে চলে যাবে; স্ক্রল করলেই পরের ক্যাটাগরি অটো-লোড হবে (JS: loadMoreContent) -->
                 <div id="moreContentRows"></div>
             </div>
         </div>
@@ -7930,39 +8094,87 @@ async def web_ui(request: Request):
                 loadMoreContent(detailTitle(m));
             }
 
-            /* 🆕 আরো কন্টেন্ট রো (মালিকের নতুন নির্দেশ — রেফারেন্স অ্যাপের মতো): মুভি-পোস্টের ডাউনলোড-সেকশনের
-               নিচে ক্যাটাগরি-ভিত্তিক আলাদা আলাদা রো — হিন্দি ডাব ৫০টা → বাংলা ডাব ৫০টা → ওয়েব সিরিজ ৩০টা →
-               বাংলা ৫০টা → ইংলিশ ৩০ → কে-ড্রামা ৩০ → অ্যানিমে ৩০। ইউজার স্ক্রল করলেই নতুন নতুন সেকশন আসবে।
+            /* 🆕 আরো কন্টেন্ট লিস্ট v2 (মালিকের নতুন নির্দেশ — লিস্ট-মোড): ডাউনলোড-সেকশনের নিচে ক্যাটাগরি-ভিত্তিক
+               মুভি-লিস্ট — পোস্টার-থাম্বনেইল + টাইটেল একটার নিচে আরেকটা; সব ক্যাটাগরি ২০টা করে র‍্যান্ডম।
+               • ইংরেজি হেডার (Hindi Dub, Bangla Dub, Web Series...) — ক্যাটাগরি-চিপের ফিল্টার-নামের সাথে মিল
+               • হেডারে ক্লিক → সরাসরি ওই ক্যাটাগরির পেজে (নতুন সিস্টেম)
+               • ইনফিনিট-লোড: এক ক্যাটাগরির ২০টা শেষ হলে স্ক্রল করামাত্র পরের ক্যাটাগরি নিজে থেকেই চলে আসবে (অটো-রিলোড)
                (ইউজার-কমেন্ট সেকশন ইচ্ছা করেই রাখা হয়নি — মালিকের নির্দেশ) */
-            let __moreFor = ''; let __moreRows = {};
+            const MORE_SECTIONS_JS = [['Hindi Dubbed','Hindi Dub'],['Bangla Dubbed','Bangla Dub'],['Web Series','Web Series'],['Bangla','Bangla Movies'],['English','English Movies'],['K-Drama','K-Drama'],['Anime','Anime'],['Horror','Horror']];
+            let __moreFor = '', __moreRows = {}, __moreIdx = 0, __moreBusy = false, __moreEnd = false, __moreObs = null;
+            function __moreReset() {
+                if (__moreObs) { try { __moreObs.disconnect(); } catch(e) {} }
+                __moreObs = null; __moreIdx = 0; __moreBusy = false; __moreEnd = false; __moreRows = {};
+            }
             async function loadMoreContent(title) {
-                if (!title || __moreFor === title) return;  // একই মুভির রি-রেন্ডারে আবার ফিচ নয়
+                if (!title || __moreFor === title) return;  // একই মুভির রি-রেন্ডারে (স্ট্যাট-আপডেট) আবার ফিচ নয়
                 __moreFor = title;
+                __moreReset();
                 const wrap = document.getElementById('moreContentRows'); if (!wrap) return;
-                wrap.innerHTML = '<div class="mcr-loading">আরো মুভি লোড হচ্ছে...</div>';
+                wrap.innerHTML = '<div id="mcrSentinel" style="height:1px;"></div>';
+                /* 🌊 ইনফিনিট-লোড: সেন্টিনেল ভিউপোর্টে চলে আসলেই পরের ক্যাটাগরি লোড হবে (৭০০px আগে থেকে) */
+                __moreObs = new IntersectionObserver(function(entries) {
+                    entries.forEach(function(en) { if (en.isIntersecting) loadNextMoreSection(); });
+                }, { rootMargin: '700px 0px' });
+                __moreObs.observe(document.getElementById('mcrSentinel'));
+                loadNextMoreSection();
+            }
+            async function loadNextMoreSection() {
+                if (__moreBusy || __moreEnd || !__moreFor) return;
+                if (__moreIdx >= MORE_SECTIONS_JS.length) {
+                    __moreEnd = true;
+                    try { __moreObs.disconnect(); } catch(e) {}
+                    const w1 = document.getElementById('moreContentRows'); const s1 = document.getElementById('mcrSentinel');
+                    if (w1 && s1) { const em = document.createElement('div'); em.className = 'mcr-end'; em.innerText = '— সব ক্যাটাগরি দেখানো হয়েছে —'; w1.replaceChild(em, s1); }
+                    return;
+                }
+                __moreBusy = true;
+                const def = MORE_SECTIONS_JS[__moreIdx++];
+                let sec = null;
                 try {
-                    const res = await fetch('/api/movies/more?title=' + encodeURIComponent(title));
+                    const res = await fetch('/api/movies/more?title=' + encodeURIComponent(__moreFor) + '&cat=' + encodeURIComponent(def[0]));
                     const d = await res.json();
-                    __moreRows = {};
-                    let html = '';
-                    (d.sections || []).forEach(function(sec) {
-                        if (!sec.items || !sec.items.length) return;  // খালি ক্যাটাগরির রো দেখাবে না
-                        __moreRows[sec.cat] = sec.items;
-                        html += '<div class="mcr-wrap"><div class="mcr-head"><i class="fa-solid fa-clapperboard"></i> ' + escHtml(sec.label) + '</div>' +
-                            '<div class="mcr-row">' + sec.items.map(function(m, i) {
-                                return '<div class="mcr-card" onclick="openMoreMovie(\\'' + escHtml(sec.cat) + '\\',' + i + ')">' +
-                                    '<img src="/api/image/' + (m.photo_id || '') + '" loading="lazy" alt="">' +
-                                    (isNewUpload(m) ? '<div class="mini-new">NEW</div>' : '') +
-                                    '<div class="mcr-title">' + escHtml(m.title) + '</div>' +
-                                    '<div class="mcr-meta">👁 ' + (m.views || 0) + '</div></div>';
-                            }).join('') + '</div></div>';
-                    });
-                    wrap.innerHTML = html;
-                } catch(e) { wrap.innerHTML = ''; }
+                    sec = d.section || null;
+                } catch(e) {}
+                if (sec && sec.items && sec.items.length) {
+                    __moreRows[sec.cat] = sec.items;
+                    const wrap = document.getElementById('moreContentRows');
+                    const sentinel = document.getElementById('mcrSentinel');
+                    if (wrap) {
+                        const block = document.createElement('div');
+                        block.className = 'mcr-wrap';
+                        let html = '<div class="mcr-head" onclick="goCatFromMore(\\'' + def[0] + '\\')"><i class="fa-solid fa-clapperboard"></i><span class="mcr-head-txt">' + escHtml(def[1]) + '</span><span class="mcr-head-see">See All</span><i class="fa-solid fa-chevron-right mcr-chev"></i></div><div class="mcr-list">';
+                        sec.items.forEach(function(m, i) {
+                            html += '<div class="mcr-item" onclick="openMoreMovie(\\'' + def[0] + '\\',' + i + ')">' +
+                                '<div class="mcr-thumbbox"><img class="mcr-thumb" src="/api/image/' + (m.photo_id || '') + '" loading="lazy" alt="">' +
+                                (isNewUpload(m) ? '<div class="mini-new">NEW</div>' : '') + '</div>' +
+                                '<div class="mcr-info"><div class="mcr-name">' + escHtml(m.title) + '</div>' +
+                                '<div class="mcr-sub"><span>👁 ' + fmtCount(m.views || 0) + '</span>' +
+                                (m.year && String(m.year) !== 'N/A' ? '<span>' + escHtml(String(m.year)) + '</span>' : '') +
+                                '<span>' + escHtml(m.quality || 'HD') + '</span></div></div>' +
+                                '<i class="fa-solid fa-chevron-right mcr-go"></i></div>';
+                        });
+                        html += '</div>';
+                        block.innerHTML = html;
+                        if (sentinel) wrap.insertBefore(block, sentinel); else wrap.appendChild(block);
+                    }
+                }
+                __moreBusy = false;
+                if (!sec || !sec.items || !sec.items.length) loadNextMoreSection();  // খালি ক্যাটাগরি স্কিপ করে পরেরটা
+            }
+            /* 🆕 সেকশন-হেডারে ক্লিক → ওই ক্যাটাগরির পেজে (নতুন সিস্টেম — মালিকের নির্দেশ):
+               হোম-ট্যাবে ফিরে ওই ক্যাটাগরির চিপ অ্যাক্টিভ করে লিস্ট লোড — ইউজার সরাসরি ক্যাটাগরির ভিতরে থাকবে */
+            function goCatFromMore(cat) {
+                detailsReturnTab = 'home'; detailsReturnScroll = 0;
+                const navs = document.querySelectorAll('.nav-item');
+                switchTab('home', navs[0] || null, { noReload: true, noScrollTop: true });
+                let chip = null;
+                document.querySelectorAll('.cat-chip').forEach(function(el) { const oc = el.getAttribute('onclick') || ''; if (oc.indexOf("'" + cat + "'") !== -1) chip = el; });
+                filterCat(cat, chip);
             }
             function openMoreMovie(cat, i) {
                 const m = (__moreRows[cat] || [])[i]; if (!m) return;
-                // একই openDetail ফ্লো — কার্ডে ক্লিক করলেই ওই মুভির পোস্ট খুলবে (নতুন পোস্টের নিচে আবার নতুন রো)
+                // একই openDetail ফ্লো — লিস্টের মুভিতে ক্লিক করলেই ওই মুভির পোস্ট খুলবে (নতুন পোস্টের নিচে আবার নতুন লিস্ট)
                 openDetail(-1, 'suggest', { title: m.title, photo_id: m.photo_id, quality: m.quality, year: m.year,
                     categories: m.categories || [], views: m.views || 0,
                     files: (m.doc_id ? [{ id: m.doc_id, quality: m.quality || 'Main' }] : []) });
