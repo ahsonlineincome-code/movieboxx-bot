@@ -258,6 +258,11 @@ class AdminStates(StatesGroup):
     # 🆕 শিডিউল-সিস্টেম (মালিকের নতুন নির্দেশ): "শিডিউল করুন" → মিনিট নিজের মতো বসানোর ধাপ
     waiting_for_sched_dest = State()      # মিনিট বাছাই → ব্রডকাস্ট নাকি লগ, সেই ধাপ
     waiting_for_sched_custom = State()
+    # 🔧 ফাইল/কোয়ালিটি-চেঞ্জ সিস্টেম (মালিকের নতুন নির্দেশ — ভুল ফাইল রিপ্লেস):
+    # /qualitychange → টাইটেল → আনলিমিটেড ফাইল (অটো-কোয়ালিটি ডিটেক্ট) → কোড → অ্যাডমিন প্যানেলে সেভ
+    waiting_for_qc_title = State()        # মুভির পুরো টাইটেল পেস্ট করার ধাপ
+    waiting_for_qc_file = State()         # সঠিক ফাইল শেয়ার করার ধাপ (যত খুশি)
+    waiting_for_qc_quality = State()      # ফাইলনামে কোয়ালিটি না পাওয়া গেলে হাতে লেখার ধাপ
 
 # ==========================================
 # 3. Database Initialization & Caching
@@ -307,6 +312,12 @@ async def init_db():
     # ⏰ শিডিউল-সিস্টেম (মালিকের নতুন ফিচার): শিডিউল করা আপলোড — সময় হলে অটো-পাবলিশ (সিরিয়াল কিউ)
     await db.scheduled_posts.create_index([("status", 1), ("created_at", 1)])
     await db.scheduled_posts.create_index("publish_at")
+    # 🔧 ফাইল-রিপ্লেস সেশন (মালিকের নতুন /qualitychange সিস্টেম): বট কোড দেয় → প্যানেলে সেভ করলে ফাইল বদলায়
+    try:
+        await db.file_replace.create_index("code", unique=True)
+        await db.file_replace.create_index("created_at")
+    except Exception as e:
+        print(f"⚠️ file_replace index warning — বট তবুও চলবে: {e}")
     # 🛠 ম্যানেজমেন্ট-ট্যাব + ৭-দিন অটো-ক্লিনের ইভেন্ট-ইনডেক্স
     await db.stat_events.create_index([("kind", 1), ("at", -1)])
     # 📌 পিন করা মুভি (নতুন ফিচার): অ্যাডমিন প্যানেল থেকে পিন করলে মিনি-অ্যাপের "পিন করা মুভি" স্লাইডারে বসে (সর্বোচ্চ ৫)
@@ -407,7 +418,10 @@ async def seed_default_ads():
                     "direct_ads_enabled": True,
                     # 🆕 মালিকের নতুন নির্দেশ: রিকোয়েস্ট-নোটিফিকেশন "খুলে দেখুন" → মুভি-কার্ড দেখানোর পর
                     # এই সেকেন্ড পরে নোটিফিকেশন + কার্ড দুটোই অটো-ডিলিট (প্যানেল থেকে বদলানো যায়)
-                    "req_del_sec": 15}
+                    "req_del_sec": 15,
+                    # 👑 VIP প্ল্যান (মালিকের নতুন নির্দেশ): অ্যাডমিন প্যানেলের VIP ট্যাব থেকে দাম বদলানো যায় —
+                    # প্রথমবার এই ডিফল্ট বসে; পরে প্যানেল থেকে সেভ করলে ওটাই ফাইনাল (রিস্টার্টেও থাকবে)
+                    "vip_plans": DEFAULT_VIP_PLANS}
         for key, val in defaults.items():
             cfg = await db.settings.find_one({"id": key})
             if not cfg:
@@ -1177,6 +1191,39 @@ GIFT_FEED_MAX = 30        # লাইভ-ফিডে সর্বশেষ ৩�
 # 👑 VIP প্যাকেজ (দিন, কয়েন) — ওদের ৫০/১৩০/২৮০/১০০০; মালিকের নির্দেশ: "১ দিনে ৫০-ই রাখবো, ৩ দিনের জন্য একটু বেশি"
 VIP_PLANS = {"1": (1, 50), "3": (3, 140), "7": (7, 310), "30": (30, 1100)}
 
+# 👑 VIP প্ল্যান এখন অ্যাডমিন প্যানেল থেকে কন্ট্রোল করা যায় (মালিকের নতুন নির্দেশ):
+# অ্যাডমিন প্যানেলের "VIP" ট্যাবে দাম বদলে সেভ করলেই settings → vip_plans-এ বসে যায় —
+# মিনি-অ্যাপের VIP-কিনুন লিস্ট আর /api/vip/buy দুটোই সেখান থেকেই দাম পড়ে (রিস্টার্টেও থাকে)।
+# নিচের ডিফল্টগুলো শুধু প্রথমবার সিড করতে ও ফলব্যাক হিসেবে।
+DEFAULT_VIP_PLANS = {
+    "1":  {"days": 1,  "price": 50,   "name": "১ দিন (Starter)"},
+    "3":  {"days": 3,  "price": 140,  "name": "৩ দিন (Popular 🔥)"},
+    "7":  {"days": 7,  "price": 310,  "name": "৭ দিন (Weekly ⭐)"},
+    "30": {"days": 30, "price": 1100, "name": "৩০ দিন (Monthly 👑)"},
+}
+
+async def get_vip_plans():
+    """👑 VIP প্ল্যান-রিডার: অ্যাডমিন প্যানেলে সেভ করা দাম আগে, না থাকলে ডিফল্ট।
+    ফরম্যাট: {"1": {"days": 1, "price": 50, "name": "..."}, ...} — key = প্ল্যান-আইডি (দিন-সংখ্যাই)।"""
+    try:
+        val = await get_setting("vip_plans", None)
+        if isinstance(val, dict) and val:
+            out = {}
+            for k, v in val.items():
+                try:
+                    out[str(k)] = {"days": max(1, int(v.get("days", 0)) or 1),
+                                   "price": max(0, int(v.get("price", 0))),
+                                   "name": str(v.get("name") or "")}
+                except Exception:
+                    continue
+            # ডিফল্ট প্ল্যান কোনোটা বাদ পড়লে যোগ করে দেয় (পুরনো সেটিং থাকলেও ৪টা প্ল্যানই থাকবে)
+            for k, v in DEFAULT_VIP_PLANS.items():
+                if k not in out: out[k] = dict(v)
+            if out: return out
+    except Exception:
+        pass
+    return {k: dict(v) for k, v in DEFAULT_VIP_PLANS.items()}
+
 # 🎬 মালিকের ১০ম রাউন্ড — মুভি আনলক-সিস্টেম (রেফারেন্স অ্যাপের আইডিয়া, আমাদের স্টাইলে):
 # • ডিফল্টে ৪টা অ্যাড (প্রতিটা ~১০ সেকেন্ড) দেখলে ওই মুভি/সিরিজের সব কোয়ালিটি আনলক (মালিক: "আমরা ৪টা অ্যাডস দেবো, ১০ সেকেন্ড করে")
 # • অ্যাডমিন মুভি-এডিটে প্রতি মুভি/সিরিজে অ্যাড-সংখ্যা ম্যানুয়ালি সেট করতে পারবেন (ads_required — একই টাইটেলের সব ডকে)
@@ -1886,7 +1933,9 @@ async def add_vip_cmd(m: types.Message):
         current_vip = user.get("vip_until", now)
         if current_vip < now: current_vip = now
         # 👑 মালিকের ৯ম রাউন্ড: প্ল্যান-দিন হুবহু কোনো VIP-প্ল্যানের সাথে মিললে vip_plan-ও সেট হয় (UI "Active" চিপ)
-        await db.users.update_one({"user_id": target_uid}, {"$set": {"vip_until": current_vip + datetime.timedelta(days=days), "vip_plan": str(days) if str(days) in VIP_PLANS else user.get("vip_plan", "")}})
+        # 👑 VIP-প্ল্যান এখন অ্যাডমিন প্যানেল থেকে বদলানো যায় — সেটিং-ভিত্তিক প্ল্যান-লিস্টেই মিলবে
+        _vp = await get_vip_plans()
+        await db.users.update_one({"user_id": target_uid}, {"$set": {"vip_until": current_vip + datetime.timedelta(days=days), "vip_plan": str(days) if str(days) in _vp else user.get("vip_plan", "")}})
         await m.answer(f"✅ <code>{target_uid}</code> কে {days} দিনের VIP দেওয়া হয়েছে!", parse_mode="HTML")
     except: await m.answer("⚠️ /addvip ID দিন", parse_mode="HTML")
 
@@ -3543,6 +3592,7 @@ async def admin_panel_ui(request: Request, auth: bool = Depends(verify_admin)):
                 <button class="tab-btn" data-tab="live" onclick="showTab('live', this)"><i class="fa-solid fa-signal"></i> লাইভ স্ট্যাট</button>
                 <button class="tab-btn" data-tab="manage" onclick="showTab('manage', this)"><i class="fa-solid fa-users-gear"></i> ম্যানেজমেন্ট</button>
                 <button class="tab-btn" data-tab="coins" onclick="showTab('coins', this)"><i class="fa-solid fa-coins"></i> কয়েন</button>
+                <button class="tab-btn" data-tab="vip" onclick="showTab('vip', this)"><i class="fa-solid fa-crown"></i> VIP</button>
                 <button class="tab-btn" data-tab="ads" onclick="showTab('ads', this)"><i class="fa-solid fa-bullhorn"></i> অ্যাডস ম্যানেজার</button>
                 <button class="tab-btn" data-tab="gate" onclick="showTab('gate', this)"><i class="fa-solid fa-shield-halved"></i> গেট সেটিংস</button>
                 <button class="tab-btn" data-tab="schedule" onclick="showTab('schedule', this)"><i class="fa-solid fa-clock"></i> শিডিউল</button>
@@ -3962,6 +4012,22 @@ async def admin_panel_ui(request: Request, auth: bool = Depends(verify_admin)):
                 </div>
             </section>
 
+            <!-- ═══════════════ 👑 VIP ম্যানেজার (মালিকের নতুন নির্দেশ — আলাদা VIP সেকশন) ═══════════════
+                 VIP প্ল্যানের দাম এখন প্যানেল থেকেই কন্ট্রোল — এখানে দাম বদলে সেভ করলেই মিনি-অ্যাপের
+                 "VIP কিনুন" লিস্টে সাথে সাথে নতুন দাম চলে আসে (রিস্টার্টেও থাকে, DB settings → vip_plans) -->
+            <section id="sec-vip" class="sec">
+                <h2 class="sec-title"><i class="fa-solid fa-crown"></i> VIP ম্যানেজার — প্ল্যানের দাম নিজের মতো বসান</h2>
+                <div class="note" style="margin-bottom:14px;">💰 <b>যেভাবে কাজ করে:</b> নিচের টেবিলে যেকোনো প্ল্যানের দাম বদলে <b>সেভ</b> চাপুন — মিনি-অ্যাপের কয়েন-প্যানেলের "👑 VIP কিনুন" লিস্টে সাথে সাথেই নতুন দাম দেখা যাবে, কেনার সময়ও ওই দামই কাটবে। প্ল্যানের নামও বদলাতে পারবেন (যেমন "১ দিন (Starter)")। দাম ০ দিলে ওই প্ল্যান ফ্রি হয়ে যাবে।</div>
+                <div class="tbl-wrap">
+                    <table><thead><tr><th>প্ল্যান-কী</th><th>প্ল্যানের নাম (অ্যাপে যা দেখাবে)</th><th>সময়</th><th>দাম (কয়েন)</th></tr></thead>
+                    <tbody id="vipPlansAdminBody"><tr><td colspan="4" class="empty">লোড হচ্ছে...</td></tr></tbody></table>
+                </div>
+                <div class="row" style="margin-top:14px;">
+                    <button class="btn btn-grad" onclick="saveVipPlans()"><i class="fa-solid fa-floppy-disk"></i> 💾 দাম সেভ করুন</button>
+                    <button class="btn btn-ghost" onclick="loadVipPlans()"><i class="fa-solid fa-rotate"></i> রিফ্রেশ</button>
+                </div>
+            </section>
+
             <!-- ═══════════════ 🎬 MOVIES ═══════════════ -->
             <section id="sec-movies" class="sec">
                 <h2 class="sec-title"><i class="fa-solid fa-film"></i> আপলোড করা মুভি</h2>
@@ -4041,6 +4107,13 @@ async def admin_panel_ui(request: Request, auth: bool = Depends(verify_admin)):
                     </select></div>
                 <!-- 🗑️ সাল ইনপুট সরানো হয়েছে (মালিকের নির্দেশ — সাল টাইটেলেই থাকে) -->
                 <div style="margin-bottom:16px;"><label style="display:block; font-size:12px; color:var(--mut); margin-bottom:5px;">ক্যাটাগরি (কমা দিয়ে)</label><input type="text" id="editCategories" style="width:100%;" placeholder="Action, Thriller"></div>
+                <!-- 🔧 ফাইল-রিপ্লেস বক্স (মালিকের নতুন /qualitychange সিস্টেম): ভুল কোয়ালিটির ফাইল ঠিক করা —
+                     বটে কোড নিয়ে এখানে বসালে সেভ করলেই পুরনো ভুল ফাইল অটোমেটিক নতুন ফাইলে বদলে যায় -->
+                <div style="margin-bottom:16px; border:1.5px dashed rgba(56,189,248,.55); background:rgba(56,189,248,.06); padding:12px 14px; border-radius:12px;">
+                    <label style="display:block; font-size:12.5px; color:#7DD3FC; margin-bottom:7px; font-weight:800;">📁 ফাইল রিপ্লেস — ভুল ফাইল ঠিক করুন (বটের /qualitychange কোড এখানে)</label>
+                    <input type="text" id="editReplaceCode" style="width:100%;" placeholder="যেমন: QC-1A2B3C">
+                    <div style="font-size:11px; color:var(--mut); margin-top:7px; line-height:1.75;">💡 <b>কীভাবে:</b> বটে <b>/qualitychange</b> দিন → মুভির পুরো টাইটেল পেস্ট করুন → সঠিক ফাইলগুলো শেয়ার করুন (কোয়ালিটি অটো-ডিটেক্ট, আনলিমিটেড) → <b>✅ পরবর্তী</b> → <b>✅ ঠিক আছে</b> → পাওয়া কোডটা এখানে বসিয়ে <b>সেভ</b> চাপুন। একই কোয়ালিটির পুরনো ফাইল অটোমেটিক বদলে যাবে (নতুন কোয়ালিটি হলে যোগ হবে) — ইউজার এখন থেকে আসল ফাইলই পাবে।</div>
+                </div>
                 <div class="row">
                     <button class="btn btn-grad" style="flex:1;" onclick="saveMovieEdit()"><i class="fa-solid fa-floppy-disk"></i> সেভ</button>
                     <button class="btn btn-ghost" style="flex:1;" onclick="document.getElementById('editModal').style.display='none'">বাতিল</button>
@@ -4065,6 +4138,7 @@ async def admin_panel_ui(request: Request, auth: bool = Depends(verify_admin)):
                 if (name === 'schedule') loadSchedule();  // ⏰ শিডিউল ট্যাব খুললেই লোড (মালিকের নতুন শিডিউল-সিস্টেম)
                 if (name === 'live') loadLiveStats();  // 📊 ১১শ রাউন্ড: লাইভ-স্ট্যাট ট্যাব
                 if (name === 'manage') { fetchFunnel(); loadActivity(); }  // 🛠 ম্যানেজমেন্ট: ভিউয়ার + অ্যাক্টিভিটি-রেকর্ড
+                if (name === 'vip') loadVipPlans();  // 👑 VIP ট্যাব খুললেই প্ল্যানের দাম লোড (মালিকের নতুন সেকশন)
                 if (name === 'coins') { loadCoins(); if (!coinsTickTimer) coinsTickTimer = setInterval(loadCoins, 60000); }  // 🆕 কয়েন ট্যাব: ৬০ সেকেন্ডে অটো-রিফ্রেশ
                 else { if (coinsTickTimer) { clearInterval(coinsTickTimer); coinsTickTimer = null; } }
             }
@@ -4516,6 +4590,38 @@ async def admin_panel_ui(request: Request, auth: bool = Depends(verify_admin)):
                     '<button class="btn btn-ghost btn-mini" data-pin="' + encodeURIComponent(m.title || '') + '" onclick="togglePin(this)" style="margin-right:6px;">📌</button>' +
                     '<button class="btn btn-del btn-mini" onclick="deleteMovie(\'' + m._id + '\')"><i class="fa-solid fa-trash"></i></button></td></tr>').join('');
                 markPinnedRows(); }
+            /* ═══ 👑 VIP ম্যানেজার (মালিকের নতুন সেকশন): প্ল্যানের দাম প্যানেল থেকে বদলানো — সেভ করলেই অ্যাপে চলে যায় ═══ */
+            let vipPlansCache = [];
+            async function loadVipPlans() {
+                try { const res = await fetch('/api/admin/vip-plans'); const d = await res.json(); vipPlansCache = d.plans || []; renderVipPlans(); }
+                catch(e) { showToast('❌ VIP প্ল্যান লোড ব্যর্থ', false); }
+            }
+            function renderVipPlans() {
+                const tb = document.getElementById('vipPlansAdminBody');
+                if (!tb) return;
+                if (!vipPlansCache.length) { tb.innerHTML = '<tr><td colspan="4" class="empty">কোনো প্ল্যান নেই</td></tr>'; return; }
+                tb.innerHTML = vipPlansCache.map(function(p) {
+                    return '<tr>' +
+                        '<td><code style="color:var(--acc)">' + p.key + '</code></td>' +
+                        '<td><input type="text" id="vipName_' + p.key + '" value="' + (p.name || '').replace(/"/g, '&quot;') + '" style="width:95%;"></td>' +
+                        '<td>' + p.days + ' দিন</td>' +
+                        '<td><input type="number" id="vipPrice_' + p.key + '" value="' + (p.price || 0) + '" min="0" style="width:110px;"></td>' +
+                        '</tr>';
+                }).join('');
+            }
+            async function saveVipPlans() {
+                const plans = vipPlansCache.map(function(p) {
+                    const nm = document.getElementById('vipName_' + p.key), pr = document.getElementById('vipPrice_' + p.key);
+                    return { key: p.key, days: p.days, price: pr ? parseInt(pr.value || '0', 10) || 0 : p.price, name: nm ? nm.value.trim() : (p.name || '') };
+                });
+                try {
+                    const res = await fetch('/api/admin/vip-plans', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ plans: plans }) });
+                    const d = await res.json();
+                    if (d.ok) { vipPlansCache = d.plans || plans; renderVipPlans(); showToast('✅ VIP দাম সেভ হয়েছে — অ্যাপে সাথে সাথেই নতুন দাম দেখা যাবে', true); }
+                    else showToast('❌ ' + (d.detail || 'এরর'), false);
+                } catch(e) { showToast('❌ এরর', false); }
+            }
+
             /* ═══ 📌 পিন ম্যানেজার (নতুন): পিন করা মুভি মিনি-অ্যাপের "পিন করা মুভি" স্লাইডারে বসে — সর্বোচ্চ ৫টা ═══ */
             let pinnedTitles = [];
             async function loadPinned() { try { const res = await fetch('/api/admin/pinned'); pinnedTitles = (await res.json()).map(x => x.title || ''); } catch(e) { pinnedTitles = []; } }
@@ -4547,6 +4653,7 @@ async def admin_panel_ui(request: Request, auth: bool = Depends(verify_admin)):
                 document.getElementById('editId').value = m._id; document.getElementById('editTitle').value = m.title || '';
                 document.getElementById('editPhoto').value = m.photo_id || ''; document.getElementById('editQuality').value = m.quality || '';
                 document.getElementById('editCategories').value = (m.categories || []).join(', ');
+                document.getElementById('editReplaceCode').value = '';  // 🔧 ফাইল-রিপ্লেস কোড প্রতি বার ফাঁকা শুরু
                 document.getElementById('editAds').value = (m.ads_required && parseInt(m.ads_required, 10)) ? parseInt(m.ads_required, 10) : '';
                 /* 🆕 ১১শ রাউন্ড: অ্যাডস-আনলক সুইচ (অটো/চালু/বন্ধ) */
                 document.getElementById('editAdsUnlock').value = (m.ads_unlock === true) ? 'true' : (m.ads_unlock === false) ? 'false' : '';
@@ -4562,10 +4669,11 @@ async def admin_panel_ui(request: Request, auth: bool = Depends(verify_admin)):
                     categories: document.getElementById('editCategories').value.split(',').map(s => s.trim()).filter(Boolean),
                     tag: currentEditTag,
                     ads_required: parseInt(document.getElementById('editAds').value || '0', 10) || 0,
-                    ads_unlock: _adsUnlock };
+                    ads_unlock: _adsUnlock,
+                    replace_code: (document.getElementById('editReplaceCode').value || '').trim() };  // 🔧 ফাইল-রিপ্লেস কোড (খালি থাকলে সার্ভার ইগনোর করে)
                 try { const res = await fetch('/api/admin/movie/' + id, { method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(data) });
                     const r = await res.json();
-                    if (r.ok) { showToast('✅ মুভি আপডেট হয়েছে', true); document.getElementById('editModal').style.display = 'none'; fetchMovies(); }
+                    if (r.ok) { showToast(r.replace_msg || '✅ মুভি আপডেট হয়েছে', true); document.getElementById('editModal').style.display = 'none'; fetchMovies(); }
                     else showToast('❌ ' + (r.detail || 'এরর'), false); } catch(e) { showToast('❌ এরর', false); } }
 
             /* ═══ 📩 মুভি রিকোয়েস্ট ম্যানেজার (নতুন) ═══ */
@@ -4756,6 +4864,51 @@ async def get_recent_movies():
     except Exception as e:
         return []
 
+# ==========================================
+# 🆕 মুভি-পোস্টের "আরো কন্টেন্ট" রো (মালিকের নতুন নির্দেশ — রেফারেন্স অ্যাপের মতো):
+# মুভি পোস্টে ঢুকলে ডাউনলোড-কোয়ালিটি সেকশনের নিচে ক্যাটাগরি-ভিত্তিক আলাদা আলাদা রো দেখাবে —
+# হিন্দি ডাব ৫০টা → বাংলা ডাব ৫০টা → ওয়েব সিরিজ ৩০টা → বাংলা ৫০টা → ইংলিশ/কে-ড্রামা/অ্যানিমে...
+# ইউজার স্ক্রল করলেই নতুন নতুন সেকশন আসবে; ১৮+ বাদ, বর্তমান মুভিটাও নিজের রো থেকে বাদ।
+# ==========================================
+MORE_CONTENT_SECTIONS = [
+    ("Hindi Dubbed", 50, "🇮🇳 হিন্দি ডাবড"),
+    ("Bangla Dubbed", 50, "🇧🇩 বাংলা ডাবড"),
+    ("Web Series", 30, "📺 ওয়েব সিরিজ"),
+    ("Bangla", 50, "🇧🇩 বাংলা মুভি"),
+    ("English", 30, "🌐 English মুভি"),
+    ("K-Drama", 30, "🇰🇷 কে-ড্রামা"),
+    ("Anime", 30, "🐉 অ্যানিমে"),
+]
+
+@app.get("/api/movies/more")
+async def more_content_movies(title: str = ""):
+    """🆕 ডিটেইলস-পেজের নিচের ক্যাটাগরি-রোগুলোর ডাটা — প্রতি ক্যাটাগরির নতুন আপলোড আগে, নির্দিষ্ট সংখ্যক কার্ড।"""
+    t = (title or "").strip()
+    out = []
+    for cat, n, label in MORE_CONTENT_SECTIONS:
+        match = {"$nor": ADULT_MATCH_OR}
+        if t:
+            match["title"] = {"$ne": t}
+        match["categories"] = {"$in": ["English", "Hollywood"]} if cat == "English" else {"$in": [cat]}
+        try:
+            rows = await db.movies.aggregate([
+                {"$match": match},
+                {"$sort": {"created_at": -1}},
+                {"$group": {"_id": "$title", "photo_id": {"$first": "$photo_id"},
+                            "views": {"$sum": "$views"}, "created_at": {"$max": "$created_at"},
+                            "year": {"$first": "$year"}, "categories": {"$first": "$categories"},
+                            "doc_id": {"$first": {"$toString": "$_id"}},
+                            "quality": {"$first": {"$ifNull": ["$quality", "HD"]}}}},
+                {"$sort": {"created_at": -1}},
+                {"$limit": n},
+                {"$project": {"_id": 0, "title": "$_id", "photo_id": 1, "views": 1,
+                              "created_at": 1, "year": 1, "categories": 1, "doc_id": 1, "quality": 1}},
+            ]).to_list(n)
+        except Exception:
+            rows = []
+        out.append({"cat": cat, "label": label, "items": rows})
+    return {"ok": True, "sections": out}
+
 @app.get("/api/admin/movies")
 async def admin_movies(auth: bool = Depends(verify_admin)):
     movies = await db.movies.find({}).sort("created_at", -1).to_list(1000)
@@ -4781,11 +4934,57 @@ async def user_ping(request: Request):
         pass
     return Response(status_code=204)
 
+def _norm_quality_label(q):
+    """🔧 কোয়ালিটি-লেবেল নরমালাইজার — '480 p'/'480P'/'480p' সব এক হবে (ফাইল-রিপ্লেস ম্যাচিংয়ের জন্য)।"""
+    return re.sub(r"\s+", "", str(q or "")).upper()
+
 @app.put("/api/admin/movie/{movie_id}")
 async def update_movie(movie_id: str, movie_data: dict = Body(...), auth: bool = Depends(verify_admin)):
     # 🏷️ ট্যাগ (নতুন ফিচার): পুরো সিরিজের (একই টাইটেল) উপর প্রযোজ্য — series_tags কালেকশনে সেভ,
     # মুভি ডকে লেখা হয় না। সেভ করলেই সব ইউজারের কাছে সাথে সাথে দেখা যায় (লিস্ট API-তে এমবেড)।
     doc = await db.movies.find_one({"_id": ObjectId(movie_id)})
+
+    # 🔧 ফাইল-রিপ্লেস (মালিকের সবচেয়ে গুরুত্বপূর্ণ নতুন সিস্টেম): বটের /qualitychange থেকে পাওয়া কোড
+    # এডিট-মোডালের "ফাইল রিপ্লেস" বক্সে বসিয়ে সেভ করলেই ওই কোয়ালিটির পুরনো ভুল ফাইল নতুন ফাইলে বদলে যায় —
+    # পোস্টার-চেঞ্জ সিস্টেমেরই ফাইল-ভার্সন (কোড → প্যানেল → সেভ → অটো-রিপ্লেস)।
+    replace_msg = None
+    replace_code = str(movie_data.pop("replace_code", "") or "").strip().upper()
+    if replace_code:
+        if not doc: raise HTTPException(status_code=404, detail="Movie not found")
+        sess = await db.file_replace.find_one({"code": replace_code, "status": "pending"})
+        if not sess:
+            raise HTTPException(status_code=400, detail="কোড পাওয়া যায়নি বা আগেই ব্যবহার হয়ে গেছে — বটে আবার /qualitychange দিন")
+        if (sess.get("title") or "").strip().lower() != (doc.get("title") or "").strip().lower():
+            raise HTTPException(status_code=400, detail="এই কোড অন্য মুভির ('" + str(sess.get("title") or "") + "') — টাইটেল মিলছে না")
+        _rep, _add = 0, []
+        for _f in (sess.get("files") or []):
+            q_new = str(_f.get("quality") or "").strip()
+            if not q_new or not _f.get("file_id"): continue
+            _qn = _norm_quality_label(q_new)
+            _same_ids = []
+            async for _d2 in db.movies.find({"title": doc["title"]}, {"quality": 1}):
+                if _norm_quality_label(_d2.get("quality")) == _qn: _same_ids.append(_d2["_id"])
+            if _same_ids:
+                # 🔁 ওই কোয়ালিটির পুরনো (ভুল) ফাইল → নতুন আসল ফাইল; ইউজার এখন থেকে এটাই পাবে
+                await db.movies.update_many({"_id": {"$in": _same_ids}}, {"$set": {
+                    "file_id": _f["file_id"], "file_type": _f.get("file_type") or "video",
+                    "file_replaced_at": datetime.datetime.utcnow(), "replaced_code": replace_code}})
+                _rep += 1
+            else:
+                # ➕ ওই কোয়ালিটি আগে ছিল না — নতুন কোয়ালিটি হিসেবে যোগ হবে
+                await db.movies.insert_one({"title": doc["title"], "quality": q_new,
+                    "photo_id": doc.get("photo_id"), "file_id": _f["file_id"],
+                    "file_type": _f.get("file_type") or "video", "year": doc.get("year", "N/A"),
+                    "categories": doc.get("categories") or [], "clicks": 0, "views": 0,
+                    "created_at": datetime.datetime.utcnow(), "added_via": "quality_change"})
+                _add.append(q_new)
+        await db.file_replace.update_one({"_id": sess["_id"]}, {"$set": {
+            "status": "applied", "applied_at": datetime.datetime.utcnow(),
+            "applied_title": doc.get("title"), "replaced": _rep, "added": _add}})
+        replace_msg = ("📁 ফাইল রিপ্লেস সফল — " + str(_rep) + "টা কোয়ালিটির ফাইল বদলাল"
+                       + (" • নতুন যোগ: " + ", ".join(_add) if _add else "")
+                       + " — অ্যাপে এখন থেকে সঠিক ফাইলই যাবে ✅")
+
     had_tag = "tag" in movie_data
     if had_tag:
         title_for_tag = (movie_data.get("title") or "").strip() or (doc.get("title", "") if doc else "")
@@ -4827,8 +5026,10 @@ async def update_movie(movie_id: str, movie_data: dict = Body(...), auth: bool =
     # ডাটাবেস আপডেট (বাকি ফিল্ড — যেমন quality — এই ডকেই)
     result = await db.movies.update_one({"_id": ObjectId(movie_id)}, {"$set": update_data}) if update_data else None
 
-    if (result and result.modified_count > 0) or did_shared or had_tag:
-        return {"ok": True, "message": "Movie updated successfully"}
+    if (result and result.modified_count > 0) or did_shared or had_tag or (replace_msg is not None):
+        _resp = {"ok": True, "message": "Movie updated successfully"}
+        if replace_msg: _resp["replace_msg"] = replace_msg  # 🔧 ফাইল-রিপ্লেসের রিপোর্ট (প্যানেল টোস্টে দেখাবে)
+        return _resp
     raise HTTPException(status_code=400, detail="Failed to update movie")
 
 # 🏷️ সিরিজ ট্যাগ (NEW/END) — অ্যাডমিন প্যানেল/বট থেকে সেট/সরানো; পুরো সিরিজ (একই টাইটেল) একটাই ট্যাগ
@@ -4861,6 +5062,47 @@ async def set_admin_contact(data: dict = Body(...), auth: bool = Depends(verify_
     await db.settings.update_one({"id": "admin_contact"}, {"$set": {"value": u}}, upsert=True)
     return {"ok": True, "username": u}
     return {"ok": True, "title": title, "tag": tag}
+
+# ==========================================
+# 👑 VIP প্ল্যান-ম্যানেজার (মালিকের নতুন নির্দেশ — আলাদা VIP সেকশন):
+# অ্যাডমিন প্যানেলের "VIP" ট্যাব থেকে প্রতিটা প্ল্যানের দাম (আর নাম) নিজের মতো বদলানো যায় —
+# সেভ করলেই settings → vip_plans-এ বসে যায়, মিনি-অ্যাপের VIP-কিনুন লিস্ট + /api/vip/buy সেটাই ব্যবহার করে।
+# মানে "১ দিন ৫০ কয়েন" চাইলে ১০০ করা যাবে — কোনো কোড-চেঞ্জ লাগবে না।
+# ==========================================
+@app.get("/api/admin/vip-plans")
+async def admin_vip_plans_get(auth: bool = Depends(verify_admin)):
+    _plans = await get_vip_plans()
+    out = [{"key": k, "days": int(v.get("days", 1)), "price": int(v.get("price", 0)),
+            "name": v.get("name") or (str(v.get("days", 1)) + " দিন")}
+           for k, v in sorted(_plans.items(), key=lambda kv: int(kv[1].get("days", 1)))]
+    return {"ok": True, "plans": out}
+
+class VipPlanModel(BaseModel):
+    key: str
+    days: int = 1
+    price: int = 0
+    name: str = ""
+
+class VipPlansModel(BaseModel):
+    plans: list[VipPlanModel] = []
+
+@app.post("/api/admin/vip-plans")
+async def admin_vip_plans_set(d: VipPlansModel, auth: bool = Depends(verify_admin)):
+    clean = {}
+    for p in d.plans:
+        key = str(p.key or "").strip()
+        if not key: continue
+        try: days = max(1, int(p.days))
+        except Exception: continue
+        try: price = max(0, int(p.price))
+        except Exception: price = 0
+        clean[key] = {"days": days, "price": price,
+                      "name": str(p.name or "").strip() or (str(days) + " দিন")}
+    if not clean: raise HTTPException(status_code=400, detail="plans empty")
+    await db.settings.update_one({"id": "vip_plans"}, {"$set": {"value": clean}}, upsert=True)
+    out = [{"key": k, "days": int(v["days"]), "price": int(v["price"]), "name": v["name"]}
+           for k, v in sorted(clean.items(), key=lambda kv: int(kv[1]["days"]))]
+    return {"ok": True, "plans": out}
 
 # 🎬 সিরিজ পেজিনেশন সেটিং — ডাউনলোড পপ-আপে প্রতি পেজে কতগুলো এপিসোড দেখাবে
 @app.post("/api/admin/series-per-page")
@@ -5002,6 +5244,183 @@ async def fallback_photoid(m: types.Message):
     await m.answer("⚠️ শুধুমাত্র <b>ছবি (Photo)</b> পাঠান, অথবা বাতিল করতে /cancel লিখুন।", parse_mode="HTML")
 
 # ==========================================
+# 🔧 7.10 ফাইল/কোয়ালিটি চেঞ্জ সিস্টেম (মালিকের সবচেয়ে গুরুত্বপূর্ণ নতুন নির্দেশ):
+# "আমরা মানুষ, ভুল হয়" — আপলোডের সময় ভুল কোয়ালিটিতে ভুল মুভির ফাইল বসে গেলে এখন সহজে ঠিক করা যাবে:
+#   ১) বটে /qualitychange দিন → বট বলবে "আপনার মুভি টাইটেল দিন"
+#   ২) মুভির পুরো টাইটেল পেস্ট করুন → বট ডিটেক্ট করে নিবে
+#   ৩) সঠিক ফাইলগুলো শেয়ার করুন (আনলিমিটেড) — কোয়ালিটি ফাইলনাম থেকে অটো-ডিটেক্ট (480p/720p/1080p...)
+#   ৪) প্রতি ফাইলের পর "আরো ফাইল শেয়ার করতে চান?" — সব দিয়ে গেলে ✅ পরবর্তী
+#   ৫) "সবকিছু ঠিক আছে?" → ✅ ঠিক আছে → বট একটা কোড দিবে
+#   ৬) অ্যাডমিন প্যানেল → মুভি → এডিট → "📁 ফাইল রিপ্লেস" বক্সে কোড বসিয়ে সেভ →
+#      ওই কোয়ালিটির পুরনো ভুল ফাইল অটোমেটিক রিপ্লেস (পোস্টার-চেঞ্জ সিস্টেমের মতোই, পুরো কন্ট্রোল মালিকের হাতে)
+# ==========================================
+def _qc_kb():
+    """🔧 ফাইল-চেঞ্জ সেশনের বাটন — পরবর্তী + বাতিল"""
+    kb = InlineKeyboardBuilder()
+    kb.row(types.InlineKeyboardButton(text="✅ পরবর্তী → কোড নিন", callback_data="qc_next"))
+    kb.row(types.InlineKeyboardButton(text="❌ বাতিল করুন", callback_data="qc_cancel"))
+    return kb.as_markup()
+
+def _qc_confirm_kb():
+    kb = InlineKeyboardBuilder()
+    kb.row(types.InlineKeyboardButton(text="✅ ঠিক আছে — কোড দিন", callback_data="qc_confirm"))
+    kb.row(types.InlineKeyboardButton(text="❌ বাতিল করুন", callback_data="qc_cancel"))
+    return kb.as_markup()
+
+@dp.message(Command("qualitychange", "filechange", "moviechange"))
+async def qualitychange_cmd(m: types.Message, state: FSMContext):
+    """🔧 ভুল ফাইল রিপ্লেস সেশন শুরু — প্রথম ধাপ: মুভির পুরো টাইটেল"""
+    if m.from_user.id not in admin_cache: return
+    await state.clear()
+    await state.set_state(AdminStates.waiting_for_qc_title)
+    await m.answer(
+        "🔧 <b>ফাইল/কোয়ালিটি চেঞ্জ সিস্টেম</b>\n\n"
+        "📝 যে মুভি/সিরিজের ভুল ফাইল ঠিক করতে চান, তার <b>পুরো টাইটেলটা</b> লিখে পাঠান —\n"
+        "অ্যাপে যেভাবে টাইটেল আছে হুবহু কপি-পেস্ট করুন, আমি ডিটেক্ট করে নিব।\n\n"
+        "❌ বাতিল করতে /cancel লিখুন।", parse_mode="HTML")
+
+@dp.message(AdminStates.waiting_for_qc_title, F.text)
+async def receive_qc_title(m: types.Message, state: FSMContext):
+    raw = (m.text or "").strip()
+    if raw.startswith("/"):
+        await m.answer("⚠️ আগে মুভির <b>টাইটেল</b> লিখুন (অথবা /cancel দিয়ে বাতিল করুন)।", parse_mode="HTML")
+        return
+    doc = await db.movies.find_one({"title": {"$regex": "^" + re.escape(raw) + "$", "$options": "i"}}, sort=[("created_at", -1)])
+    if not doc:
+        # হুবহু না মিললে কাছাকাছি সাজেশন দেখায় — ভুল মুভিতে ফাইল গিয়ে বসা আটকাতে হুবহু মিল ছাড়া আগে নয়
+        try: sugg = await search_movies_smart(raw, limit=1, enforce_digits=False)
+        except Exception: sugg = []
+        if sugg and sugg[0].get("title"):
+            await m.answer(
+                "⚠️ হুবহু এই টাইটেল পাওয়া যায়নি। তবে কাছাকাছি পাওয়া গেছে:\n\n"
+                "🎬 <b>" + str(sugg[0]["title"]) + "</b>\n\n"
+                "এটাই হলে এই টাইটেলটা হুবহু কপি করে আবার পাঠান (হুবহু মিল ছাড়া রিপ্লেস চলবে না)।",
+                parse_mode="HTML")
+            return
+        await m.answer("❌ এই নামে কোনো মুভি/সিরিজ পাওয়া যায়নি।\n\nটাইটেলটা হুবহু কপি-পেস্ট করে আবার পাঠান, অথবা /cancel দিন।", parse_mode="HTML")
+        return
+    title = doc["title"]
+    quals = []
+    async for _d in db.movies.find({"title": title}, {"quality": 1, "_id": 0}):
+        quals.append(str(_d.get("quality") or "HD"))
+    await state.update_data(qc_title=title, qc_files=[])
+    await state.set_state(AdminStates.waiting_for_qc_file)
+    await m.answer(
+        "✅ <b>ডিটেক্ট হয়েছে:</b> 🎬 <b>" + title + "</b>\n"
+        "📁 এই মুহূর্তে আছে: " + (", ".join(quals) if quals else "—") + "\n\n"
+        "📥 এবার <b>সঠিক ফাইলগুলো শেয়ার করুন</b> (ভিডিও/ডকুমেন্ট) — <b>আনলিমিটেড</b> ফাইল দেওয়া যাবে।\n"
+        "🤖 কোয়ালিটি ফাইলের নাম/ক্যাপশন থেকে <b>অটোমেটিক ডিটেক্ট</b> হবে (480p / 720p / 1080p...)।\n\n"
+        "সব ফাইল দিয়ে গেলে নিচের <b>✅ পরবর্তী</b> বাটনে চাপুন।", parse_mode="HTML")
+
+async def _qc_append_and_ask(m: types.Message, state: FSMContext, fdoc: dict):
+    """🔧 নতুন ফাইল সেশনে জমা + একই স্ট্যাটাস-মেসেজ আপডেট — 'আরো ফাইল শেয়ার করতে চান?'"""
+    data = await state.get_data()
+    files = data.get("qc_files") or []
+    q = str(fdoc.get("quality") or "").strip()
+    replaced = False
+    for i, x in enumerate(files):
+        if _norm_quality_label(x.get("quality")) == _norm_quality_label(q):
+            files[i] = fdoc; replaced = True; break
+    if not replaced: files.append(fdoc)
+    files = _sorted_upload_files(files)
+    await state.update_data(qc_files=files)
+    lst = "\n".join("• <b>" + str(x.get("quality")) + "</b>" for x in files)
+    await m.answer(
+        ("🔄 <b>Download " + q + "</b> — এই কোয়ালিটির ফাইলটা সেশনে <b>আপডেট</b> হলো (আগেরটার বদলে নতুনটা জমা)।" if replaced
+         else "✅ <b>Download " + q + "</b> — ফাইলটা নিয়ে নেওয়া হয়েছে (কোয়ালিটি অটো-ডিটেক্ট)।") +
+        "\n\n📁 এখন পর্যন্ত জমা:\n" + lst +
+        "\n\n🤔 <b>আপনি কি আরো ফাইল শেয়ার করতে চান?</b>\n"
+        "• থাকলে পরের ফাইলটা এখনই পাঠান (আনলিমিটেড)\n"
+        "• সব দিয়ে গেলে নিচের <b>✅ পরবর্তী</b> বাটনে চাপুন",
+        parse_mode="HTML", reply_markup=_qc_kb())
+
+@dp.message(AdminStates.waiting_for_qc_file, F.content_type.in_({'video', 'document'}))
+async def receive_qc_file(m: types.Message, state: FSMContext):
+    """🔧 সঠিক ফাইল নেওয়া — কোয়ালিটি অটো-ডিটেক্ট (আগের আপলোড-সিস্টেমের একই ডিটেক্টর)"""
+    ftype = "video" if m.video else "document"
+    fdoc = {"quality": "", "file_id": (m.video.file_id if m.video else m.document.file_id), "file_type": ftype}
+    q = _detect_quality_from(m)
+    if not q:
+        await state.update_data(qc_pending_file=fdoc)
+        await state.set_state(AdminStates.waiting_for_qc_quality)
+        await m.answer(
+            "🤔 ফাইলের নাম/ক্যাপশন থেকে কোয়ালিটি বোঝা যায়নি।\n\n"
+            "✍️ এই ফাইলের <b>কোয়ালিটি/লেবেলটা লিখে পাঠান</b> (যেমন: 480p / 720p / EP 5 / Season 1 Combined)।",
+            parse_mode="HTML")
+        return
+    fdoc["quality"] = q
+    await _qc_append_and_ask(m, state, fdoc)
+
+@dp.message(AdminStates.waiting_for_qc_quality, F.text)
+async def receive_qc_quality(m: types.Message, state: FSMContext):
+    q = (m.text or "").strip()
+    if not q or q.startswith("/"):
+        await m.answer("⚠️ কোয়ালিটি/লেবেল <b>লিখুন</b> (যেমন: 480p), অথবা /cancel দিন।", parse_mode="HTML")
+        return
+    data = await state.get_data()
+    fdoc = data.get("qc_pending_file") or {}
+    fdoc["quality"] = q
+    await state.update_data(qc_pending_file=None)
+    await state.set_state(AdminStates.waiting_for_qc_file)
+    await _qc_append_and_ask(m, state, fdoc)
+
+@dp.callback_query(AdminStates.waiting_for_qc_file, F.data == "qc_next")
+async def qc_next_cb(c: types.CallbackQuery, state: FSMContext):
+    """🔧 'পরবর্তী' → কনফার্মেশন: 'আপনি কি সবকিছু ঠিক আছে?'"""
+    data = await state.get_data()
+    files = data.get("qc_files") or []
+    if not files: return await c.answer("⚠️ আগে অন্তত ১টা ফাইল শেয়ার করুন!", show_alert=True)
+    lst = "\n".join("• <b>" + str(x.get("quality")) + "</b>" for x in files)
+    await c.message.edit_text(
+        "📋 <b>রিপ্লেস-সেশন সামারি</b>\n\n"
+        "🎬 <b>" + str(data.get("qc_title") or "") + "</b>\n" + lst +
+        "\n\n🧭 সেভ করলে এই কোয়ালিটিগুলোর পুরনো ফাইল <b>নতুন ফাইলে বদলে</b> যাবে "
+        "(একই কোয়ালিটি আগে না থাকলে নতুন যোগ হবে)।\n\n"
+        "❓ <b>আপনি কি সবকিছু ঠিক আছে লিখবেন?</b>", parse_mode="HTML", reply_markup=_qc_confirm_kb())
+    await c.answer()
+
+@dp.callback_query(AdminStates.waiting_for_qc_file, F.data == "qc_confirm")
+async def qc_confirm_cb(c: types.CallbackQuery, state: FSMContext):
+    """🔧 কনফার্ম → রিপ্লেস-কোড তৈরি (প্যানেলে বসানোর জন্য)"""
+    data = await state.get_data()
+    files = data.get("qc_files") or []
+    title = str(data.get("qc_title") or "")
+    if not files or not title: return await c.answer("⚠️ সেশন ডাটা পাওয়া যায়নি — আবার /qualitychange দিন।", show_alert=True)
+    code = "QC-" + secrets.token_hex(3).upper()
+    try:
+        await db.file_replace.insert_one({"code": code, "title": title, "admin_id": c.from_user.id,
+                                          "files": files, "status": "pending",
+                                          "created_at": datetime.datetime.utcnow()})
+    except Exception:
+        return await c.answer("⚠️ সেশন সেভ করা যায়নি — আবার চেষ্টা করুন।", show_alert=True)
+    await state.clear()
+    lst = "\n".join("• <b>" + str(x.get("quality")) + "</b>" for x in files)
+    await c.message.edit_text(
+        "🎉 <b>সব ঠিক!</b>\n\n🎬 <b>" + title + "</b>\n" + lst +
+        "\n\n🔐 আপনার <b>ফাইল-রিপ্লেস কোড</b>:\n\n<code>" + code + "</code>\n\n"
+        "📌 <b>এখন যা করবেন:</b>\n"
+        "১) অ্যাডমিন প্যানেল → <b>মুভি</b> ট্যাব → এই মুভির <b>এডিট</b> চাপুন\n"
+        "২) নিচের <b>📁 ফাইল রিপ্লেস</b> বক্সে উপরের কোডটা পেস্ট করুন\n"
+        "৩) <b>সেভ</b> চাপলেই ওই কোয়ালিটির পুরনো ভুল ফাইল অটোমেটিক বদলে নতুন ফাইল বসে যাবে —\n"
+        "    ইউজার এখন থেকে ডাউনলোড করলে আসল ফাইলটাই পাবে ✅\n\n"
+        "⏳ কোড একবারই ব্যবহার করা যাবে।", parse_mode="HTML")
+    await c.answer("✅ কোড তৈরি হয়েছে!")
+
+@dp.callback_query(AdminStates.waiting_for_qc_file, F.data == "qc_cancel")
+async def qc_cancel_cb(c: types.CallbackQuery, state: FSMContext):
+    await state.clear()
+    await c.message.edit_text("🚫 ফাইল-চেঞ্জ সেশন বাতিল হয়েছে। আবার শুরু করতে /qualitychange দিন।")
+    await c.answer("🚫 বাতিল")
+
+@dp.message(AdminStates.waiting_for_qc_file)
+async def fallback_qc_file(m: types.Message):
+    await m.answer("⚠️ এই ধাপে <b>ভিডিও/ডকুমেন্ট ফাইল</b> পাঠান, অথবা নিচের <b>✅ পরবর্তী / ❌ বাতিল</b> বাটন চাপুন। (/cancel-ও চলে)", parse_mode="HTML")
+
+@dp.message(AdminStates.waiting_for_qc_quality)
+async def fallback_qc_quality(m: types.Message):
+    await m.answer("⚠️ কোয়ালিটি/লেবেল <b>টেক্সটে লিখুন</b> (যেমন: 480p), অথবা /cancel দিন।", parse_mode="HTML")
+
+# ==========================================
 # 🛡️ স্ট্যাবিলিটি-লেয়ার ৩: ফাইনাল ক্যাচ-অল হ্যান্ডলার
 # ⚠️ এই দুটি হ্যান্ডলার অবশ্যই সব-শেষে রাখতে হবে (নিচের সব হ্যান্ডলারের পরে) —
 #    আগে রাখলে ওপরের হ্যান্ডলারগুলো আর কাজ করবে না।
@@ -5037,6 +5456,9 @@ async def admin_state_catchall(m: types.Message, state: FSMContext):
         "upc photo": "<b>আপকামিং-পোস্টার ছবি</b> পাঠান",
         "upc title": "<b>আপকামিং মুভির নাম</b> লিখুন",
         "upc date": "<b>রিলিজ ডেট</b> লিখুন",
+        "qc title": "ফাইল-চেঞ্জ সেশনে আছেন — <b>মুভির পুরো টাইটেল</b> লিখুন (হুবহু কপি-পেস্ট)",
+        "qc file": "ফাইল-চেঞ্জ সেশনে আছেন — <b>সঠিক ভিডিও/ডকুমেন্ট ফাইল</b> পাঠান (আনলিমিটেড), সব দিলে <b>✅ পরবর্তী</b>",
+        "qc quality": "ফাইলের <b>কোয়ালিটি/লেবেল লিখুন</b> (যেমন: 480p / EP 5)",
     }.get(step, "ওই ধাপের নির্দেশনা অনুযায়ী মেসেজ দিন")
     await m.answer(
         f"⚠️ আপনি এখন <b>{step}</b> ধাপে আছেন — {hint}।\n\n"
@@ -5923,6 +6345,21 @@ async def web_ui(request: Request):
             .upc-chip b { background: rgba(167, 139, 250, 0.18); border-radius: 99px; padding: 1px 7px; font-size: 10px; font-weight: 800; margin-left: 2px; color: #C4B5FD; }
             .upc-chip.active b { background: rgba(255, 255, 255, 0.3); color: #fff; }
 
+            /* 🆕 মুভি-পোস্টের "আরো কন্টেন্ট" রো (মালিকের নতুন নির্দেশ — রেফারেন্স অ্যাপের মতো):
+               ডাউনলোড-সেকশনের নিচে ক্যাটাগরি-ভিত্তিক আলাদা রো — হিন্দি ডাব ৫০, বাংলা ডাব ৫০,
+               ওয়েব সিরিজ ৩০, বাংলা ৫০... হরাইজন্টাল-স্ক্রল পোস্টার-কার্ড */
+            .mcr-wrap { margin-top: 18px; }
+            .mcr-head { font-size: 15px; font-weight: 900; color: #F1F5F9; margin: 0 0 10px 0; display: flex; align-items: center; gap: 8px; }
+            .mcr-head i { color: #38BDF8; }
+            .mcr-row { display: flex; gap: 10px; overflow-x: auto; padding: 2px 15px 12px 15px; margin: 0 -15px; scroll-behavior: smooth; -webkit-overflow-scrolling: touch; }
+            .mcr-row::-webkit-scrollbar { display: none; }
+            .mcr-card { flex-shrink: 0; width: 104px; cursor: pointer; position: relative; }
+            .mcr-card img { width: 104px; height: 156px; object-fit: cover; border-radius: 10px; background: #0F172A; border: 1px solid rgba(56, 189, 248, 0.18); }
+            .mcr-card:active img { transform: scale(0.96); }
+            .mcr-title { font-size: 11px; font-weight: 800; color: #E2E8F0; margin-top: 7px; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+            .mcr-meta { font-size: 10px; color: #7C8DB5; margin-top: 3px; font-weight: 600; }
+            .mcr-loading { text-align: center; color: #64748B; padding: 22px 0; font-size: 12px; font-weight: 600; }
+
         </style>
     </head>
     <body>
@@ -5975,11 +6412,7 @@ async def web_ui(request: Request):
                  ক্যাটাগরি চিপে ক্লিক করলেই পুরোটা সাথে সাথে লুকিয়ে গিয়ে নিচে ক্যাটাগরির মুভি লিস্ট চলে আসবে —
                  ২৪ ঘণ্টা/আজকের পোস্ট স্ক্রল করে খুঁজতে হবে না (মালিকের নির্দেশ) -->
             <div id="homeFeedExtras">
-            <!-- 📅 আসন্ন মুভি ব্যানার (নতুন): ক্লিক করলে আসন্ন ক্যাটালগ মোডাল — Alert অন করলে মুভি আপলোড হতেই বটে নোটিফিকেশন -->
-            <div class="upc-banner" id="upcBanner" onclick="openUpcModal()">
-                <div class="upc-banner-txt">📅 <b id="upcBannerCount">আসন্ন নতুন মুভি</b> আসছে (বাংলা/হিন্দি/তামিল/ইংরেজি/সাউথ) — এখনই Alert অন করে রাখুন!</div>
-                <button class="upc-alert-btn" onclick="event.stopPropagation(); openUpcModal()">🔔 Alert</button>
-            </div>
+            <!-- 🚫 মালিকের নতুন নির্দেশ: "২টা আসন্ন মুভি — নতুন মুভি আসছে" অ্যালার্ট-ব্যানারটা বিরক্তকর — পুরোপুরি ডিলিট (রাখা হয়নি) -->
 
             <!-- 📌 পিন করা মুভি (সর্বোচ্চ ৫টা) — অটো-স্লাইড + ‹› অ্যারো + ডট; ফ্রেন্ড-স্টাইল ফ্ল্যাট —
                  কোনো বক্স-লেআউট নেই; পোস্টারের নিচে টাইটেল + ছোট Watch পিল (মালিকের নির্দেশ) -->
@@ -6405,7 +6838,7 @@ async def web_ui(request: Request):
         <div class="bottom-nav">
             <button class="nav-item active" onclick="switchTab('home', this)"><i class="fa-solid fa-house"></i>Home</button>
             <button class="nav-item" onclick="switchTab('history', this)"><i class="fa-solid fa-clock-rotate-left"></i>History</button>
-            <button class="nav-item" onclick="switchTab('search', this)"><i class="fa-solid fa-magnifying-glass"></i>Search</button>
+            <button class="nav-item" id="navSearchBtn" onclick="switchTab('search', this)"><i class="fa-solid fa-magnifying-glass"></i>Search</button>
             <button class="nav-item" onclick="switchTab('fav', this)"><i class="fa-solid fa-heart"></i>Saved</button>
             <button class="nav-item" onclick="switchTab('profile', this)"><i class="fa-solid fa-user"></i>Profile</button>
         </div>
@@ -6721,6 +7154,11 @@ async def web_ui(request: Request):
                     </div>
                     <div class="ai-story-body" id="aiStoryBody" style="display:none;"></div>
                 </div>
+
+                <!-- 🆕 আরো কন্টেন্ট রো (মালিকের নতুন নির্দেশ — রেফারেন্স অ্যাপের মতো): ডাউনলোড ক্যাটাগরির নিচে
+                     ক্যাটাগরি-ভিত্তিক আলাদা রো — হিন্দি ডাব ৫০টা → বাংলা ডাব ৫০টা → ওয়েব সিরিজ ৩০টা →
+                     বাংলা ৫০টা → ইংলিশ → কে-ড্রামা → অ্যানিমে; স্ক্রল করলেই নতুন সেকশন আসবে (JS: loadMoreContent) -->
+                <div id="moreContentRows"></div>
             </div>
         </div>
 
@@ -7398,7 +7836,7 @@ async def web_ui(request: Request):
             async function countView(m) { try { let mid = detailMovieId(m); if (!mid || mid === 'undefined' || mid === 'null') return; const res = await fetch('/api/web/view', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({movie_id: mid, initData: INIT_DATA})}); const d = await res.json(); if (d && d.ok && typeof d.views === 'number') { let el = document.getElementById('detailViewsNum'); if (el) el.innerText = d.views; } } catch(e) {} }
             function closeDetails() {
                 // 🔙 আগের ট্যাবে (হোম/সার্চ/ফেভ...) ফেরা + স্ক্রল হুবহু আগের জায়গায় — ফিড আর রিলোড হয় না
-                let navMap = {home:0, search:1, history:2, fav:3, favorites:3, saved:3, profile:4};  // Surprise ট্যাব সরানো হয়েছে — নতুন নেভ: Home, Search, History, Saved, Profile
+                let navMap = {home:0, history:1, search:2, fav:3, favorites:3, saved:3, profile:4};  // 🛠 নেভ-বাটনের আসল ক্রম: Home, History, Search, Saved, Profile — আগে search:1/history:2 ভুল বাটন হাইলাইট করত
                 let navs = document.querySelectorAll('.nav-item');
                 let idx = (navMap[detailsReturnTab] !== undefined) ? navMap[detailsReturnTab] : 0;
                 switchTab(detailsReturnTab || 'home', navs[idx] || null, {noReload: true, noScrollTop: true});
@@ -7487,6 +7925,47 @@ async def web_ui(request: Request):
                 document.querySelectorAll('#dlBannerNormal, #dlBannerAdult, #detailBannerNormal, #detailBannerAdult').forEach(function(el) { if (el) { el.style.display = 'none'; el.innerHTML = ''; } });
                 { let _sq = document.getElementById('dlSquareSlot'); if (_sq) { _sq.style.display = 'none'; _sq.innerHTML = ''; } }
                 setSaveUI(false);
+                // 🆕 আরো কন্টেন্ট রো (মালিকের নতুন নির্দেশ): ডাউনলোড সেকশনের নিচে ক্যাটাগরি-ভিত্তিক মুভি-রো —
+                // একই টাইটেলে বারবার রেন্ডার হলে (স্ট্যাট-আপডেট) আবার ফিচ না করে আগের রো-ই থাকে
+                loadMoreContent(detailTitle(m));
+            }
+
+            /* 🆕 আরো কন্টেন্ট রো (মালিকের নতুন নির্দেশ — রেফারেন্স অ্যাপের মতো): মুভি-পোস্টের ডাউনলোড-সেকশনের
+               নিচে ক্যাটাগরি-ভিত্তিক আলাদা আলাদা রো — হিন্দি ডাব ৫০টা → বাংলা ডাব ৫০টা → ওয়েব সিরিজ ৩০টা →
+               বাংলা ৫০টা → ইংলিশ ৩০ → কে-ড্রামা ৩০ → অ্যানিমে ৩০। ইউজার স্ক্রল করলেই নতুন নতুন সেকশন আসবে।
+               (ইউজার-কমেন্ট সেকশন ইচ্ছা করেই রাখা হয়নি — মালিকের নির্দেশ) */
+            let __moreFor = ''; let __moreRows = {};
+            async function loadMoreContent(title) {
+                if (!title || __moreFor === title) return;  // একই মুভির রি-রেন্ডারে আবার ফিচ নয়
+                __moreFor = title;
+                const wrap = document.getElementById('moreContentRows'); if (!wrap) return;
+                wrap.innerHTML = '<div class="mcr-loading">আরো মুভি লোড হচ্ছে...</div>';
+                try {
+                    const res = await fetch('/api/movies/more?title=' + encodeURIComponent(title));
+                    const d = await res.json();
+                    __moreRows = {};
+                    let html = '';
+                    (d.sections || []).forEach(function(sec) {
+                        if (!sec.items || !sec.items.length) return;  // খালি ক্যাটাগরির রো দেখাবে না
+                        __moreRows[sec.cat] = sec.items;
+                        html += '<div class="mcr-wrap"><div class="mcr-head"><i class="fa-solid fa-clapperboard"></i> ' + escHtml(sec.label) + '</div>' +
+                            '<div class="mcr-row">' + sec.items.map(function(m, i) {
+                                return '<div class="mcr-card" onclick="openMoreMovie(\\'' + escHtml(sec.cat) + '\\',' + i + ')">' +
+                                    '<img src="/api/image/' + (m.photo_id || '') + '" loading="lazy" alt="">' +
+                                    (isNewUpload(m) ? '<div class="mini-new">NEW</div>' : '') +
+                                    '<div class="mcr-title">' + escHtml(m.title) + '</div>' +
+                                    '<div class="mcr-meta">👁 ' + (m.views || 0) + '</div></div>';
+                            }).join('') + '</div></div>';
+                    });
+                    wrap.innerHTML = html;
+                } catch(e) { wrap.innerHTML = ''; }
+            }
+            function openMoreMovie(cat, i) {
+                const m = (__moreRows[cat] || [])[i]; if (!m) return;
+                // একই openDetail ফ্লো — কার্ডে ক্লিক করলেই ওই মুভির পোস্ট খুলবে (নতুন পোস্টের নিচে আবার নতুন রো)
+                openDetail(-1, 'suggest', { title: m.title, photo_id: m.photo_id, quality: m.quality, year: m.year,
+                    categories: m.categories || [], views: m.views || 0,
+                    files: (m.doc_id ? [{ id: m.doc_id, quality: m.quality || 'Main' }] : []) });
             }
 
             async function loadDetailsStats(m) {
@@ -9317,18 +9796,11 @@ async def web_ui(request: Request):
             }
 
             // 📅 আসন্ন মুভি ক্যাটালগ + 🔔 অ্যালার্ট সিস্টেম
+            // 🚫 মালিকের নতুন নির্দেশ: হোমের "২টা আসন্ন মুভি — নতুন মুভি আসছে" অ্যালার্ট-ব্যানার বিরক্তকর —
+            // ব্যানার + এর লোডার (loadUpcomingBanner) পুরোপুরি ডিলিট; বাকি ক্যাটালগ-কোড থাকলেও ব্যানার আর আসবে না
             let myAlerts = [];
             let upcActiveFilter = 'all';
             async function loadMyAlerts() { try { const res = await fetch('/api/alerts/' + uid); myAlerts = await res.json(); } catch(e) { myAlerts = []; } }
-            async function loadUpcomingBanner() {
-                try {
-                    const res = await fetch('/api/upcoming');
-                    const rows = await res.json();
-                    window.__upcAll = rows || [];
-                    const b = document.getElementById('upcBanner');
-                    if (rows.length && b) { document.getElementById('upcBannerCount').innerText = rows.length + 'টা আসন্ন নতুন মুভি'; b.classList.add('show'); }
-                } catch(e) {}
-            }
             function openUpcModal() { document.getElementById('upcModal').style.display = 'flex'; loadUpcCatalog(); }
             /* 🆕 ইউনিফাইড আপকামিং ক্যাটালগ: অ্যাডমিন-যোগ করা মুভি + TMDB লাইভ আপকামিং — সব একসাথে,
                ভাষা-ভিত্তিক ক্যাটাগরি চিপে ফিল্টার (বাংলা/হিন্দি/তামিল/তেলেগু/মালয়ালম/কন্নড়/ইংরেজি/কোরিয়ান) */
@@ -9586,10 +10058,12 @@ async def web_ui(request: Request):
                 document.getElementById('freevipSub').innerText = 'আর মাত্র ' + (3 - _fp) + ' জন বন্ধুকে রেফার করলেই অটোমেটিক ১ দিনের ফ্রি VIP পাবেন! (প্রতি ৩ রেফারে ১ দিন)';
                 // 👑 Active-চিপ (মালিকের ৯ম রাউন্ড, স্ক্রিনশট-২): ইউজার যে প্ল্যান কিনেছে (vip_plan)
                 // সেই প্ল্যানের বাটনের জায়গায় সবুজ "✅ Active" দেখাবে — দামের বাটন নয়
-                document.getElementById('vipPlans').innerHTML = VIP_PLANS_JS.map(p => {
-                    const _act = coinState.vip && coinState.vip_plan === p[0];
-                    const _btn = _act ? '<span class="vip-active-chip">✅ Active</span>' : '<button class="vip-buy-btn" data-plan="' + p[0] + '" onclick="buyVipPlanBtn(this)">🪙 ' + p[2] + '</button>';
-                    return '<div class="vip-row"><div><div class="vip-plan-name">👑 ' + p[1] + '</div><div class="vip-plan-sub">সব অ্যাড-গেট স্কিপ — ১০০% অ্যাড-ফ্রি</div></div>' + _btn + '</div>';
+                // 👑 VIP-প্ল্যান এখন অ্যাডমিন প্যানেল থেকে কন্ট্রোল হয় (সার্ভার থেকে দাম আসে — ফলব্যাক হার্ডকোডেড লিস্ট)
+                const _vplist = (coinState.vip_plans && coinState.vip_plans.length) ? coinState.vip_plans : VIP_PLANS_JS.map(function(p) { return { key: p[0], name: p[1], price: p[2], days: parseInt(p[0], 10) || 1 }; });
+                document.getElementById('vipPlans').innerHTML = _vplist.map(function(p) {
+                    const _act = coinState.vip && coinState.vip_plan === String(p.key);
+                    const _btn = _act ? '<span class="vip-active-chip">✅ Active</span>' : '<button class="vip-buy-btn" data-plan="' + p.key + '" onclick="buyVipPlanBtn(this)">🪙 ' + p.price + '</button>';
+                    return '<div class="vip-row"><div><div class="vip-plan-name">👑 ' + (p.name || (p.days + ' দিন')) + '</div><div class="vip-plan-sub">সব অ্যাড-গেট স্কিপ — ১০০% অ্যাড-ফ্রি</div></div>' + _btn + '</div>';
                 }).join('');
             }
             // 🏷️ গ্লোবাল স্কোপেই থাকতে হবে — আগে ভুল করে renderCoinModal-এর ভিতরে বন্দি হয়ে গিয়েছিল,
@@ -9734,7 +10208,10 @@ async def web_ui(request: Request):
                     } catch(e) { if (attempt === 0) { await new Promise(function(r){ setTimeout(r, 1200); }); continue; } tg.showAlert('⚠️ সংযোগ সমস্যা — ইন্টারনেট চেক করে আবার চেষ্টা করুন।'); return; }
                 }
             }
-            document.getElementById('searchInput').addEventListener('focus', function() { document.querySelector('.nav-item:nth-child(2)').click(); setTimeout(function() { document.getElementById('searchInputMain').focus(); }, 100); });
+            // 🛠 সার্চ-ফিক্স (মালিকের রিপোর্ট): হোমের সার্চ-বক্সে ক্লিক করলে আগে .nav-item:nth-child(2) ক্লিক হতো —
+            // নেভ-অর্ডার Home/History/Search হওয়ার পর ২ নম্বর বাটন History! তাই সার্চ চাপলেই হিস্ট্রি খুলে যেত।
+            // এখন সরাসরি Search-বাটনের আইডি (navSearchBtn) ক্লিক হয় — সার্চ-পেজই খুলবে, সার্চ-ইনপুটসহ
+            document.getElementById('searchInput').addEventListener('focus', function() { const _sb = document.getElementById('navSearchBtn'); if (_sb) _sb.click(); setTimeout(function() { document.getElementById('searchInputMain').focus(); }, 100); });
             
 
             // 🔗 ডিপ-লিংক: ব্রডকাস্ট/লগ পোস্টের Watch Now বাটনে ?open=<movie_id> বা ?startapp=<movie_id> থাকে —
@@ -9886,7 +10363,7 @@ async def web_ui(request: Request):
             }
             
             // বুটস্ট্র্যাপ অর্ডার: আগে ডিপ-লিংক চেক (is_new ঠিক করার জন্য), তারপর ইউজার রেজিস্ট্রেশন ও লিস্ট লোড
-            (async function(){ updateTopAdBar(); applyCatMode(); await openFromDeepLink(); loadAdSettings(); recoverPendingGate(); recoverAdGatePend(); fetchUserInfo(); loadCoinPanel(); loadHomeMovies(1); loadFavorites(); loadTrending(); loadPinned(); loadMyAlerts(); loadUpcomingBanner(); loadHistory(); loadToday(); setInterval(loadAdSettings, 5*60*1000); })();
+            (async function(){ updateTopAdBar(); applyCatMode(); await openFromDeepLink(); loadAdSettings(); recoverPendingGate(); recoverAdGatePend(); fetchUserInfo(); loadCoinPanel(); loadHomeMovies(1); loadFavorites(); loadTrending(); loadPinned(); loadMyAlerts(); loadHistory(); loadToday(); setInterval(loadAdSettings, 5*60*1000); })();  // 🚫 loadUpcomingBanner বাদ (অ্যালার্ট-ব্যানার ডিলিট — মালিকের নির্দেশ)
         </script>
     </body></html>'''
     
@@ -10003,10 +10480,15 @@ async def api_coins(uid: int = 0, initData: str = ""):
         vip_until = user.get("vip_until")
         # 👑 মালিকের ৯ম রাউন্ড (স্ক্রিনশট-২): কোন প্ল্যান কিনেছে সেটা ট্র্যাক করে UI-তে "Active" দেখানোর জন্য
         vip_plan = user.get("vip_plan", "")
+        # 👑 VIP-প্ল্যানের দাম এখন অ্যাডমিন প্যানেল থেকে কন্ট্রোল হয় — মিনি-অ্যাপ সেটাই দেখাবে
+        _vps = await get_vip_plans()
+        vip_plans_list = [{"key": k, "days": int(v.get("days", 1)), "price": int(v.get("price", 0)), "name": v.get("name") or (str(v.get("days", 1)) + " দিন")}
+                          for k, v in sorted(_vps.items(), key=lambda kv: int(kv[1].get("days", 1)))]
         return {"ok": True, "coins": user.get("coins", 0),
                 "vip": _user_is_vip(user),
                 "vip_until": vip_until.isoformat() if vip_until else "",
                 "vip_plan": vip_plan,
+                "vip_plans": vip_plans_list,
                 "bonus_ready": bonus_cd == 0, "bonus_cd": bonus_cd,
                 "gift_ready": gift_cd == 0, "gift_cd": gift_cd,
                 "refer_count": user.get("refer_count", 0),
@@ -10086,14 +10568,17 @@ async def api_giftbox_open(d: CoinsAuthModel):
 
 @app.post("/api/vip/buy")
 async def api_vip_buy(d: CoinsAuthModel):
-    """👑 কয়েন দিয়ে VIP কেনা: ১দিন=৫০, ৩দিন=১৪০, ৭দিন=৩১০, ৩০দিন=১১০০ —
+    """👑 কয়েন দিয়ে VIP কেনা — দাম এখন অ্যাডমিন প্যানেলের VIP ট্যাব থেকে কন্ট্রোল করা যায় (settings → vip_plans);
     VIP = ১০০% অ্যাড-ফ্রি (গেট-বাইপাস JS+সার্ভার দুই দিকেই আগেই আছে); অ্যাটমিক কয়েন-কাট"""
     try:
         uid, _pn, _pu = await sync_user_profile(d.initData)  # 🆕 ফুল-নেম + @username ফ্রেশ রাখে
         if uid == 0: return {"ok": False, "msg": "auth"}
         plan = str(d.plan or "")
-        if plan not in VIP_PLANS: return {"ok": False, "msg": "plan"}
-        days, price = VIP_PLANS[plan]
+        # 👑 অ্যাডমিন-সেট প্ল্যান/দাম (প্যানেলের VIP ট্যাব) — না পেলে ডিফল্ট ৫০/১৪০/৩১০/১১০০
+        _plans = await get_vip_plans()
+        if plan not in _plans: return {"ok": False, "msg": "plan"}
+        days = int(_plans[plan].get("days", 1))
+        price = int(_plans[plan].get("price", 0))
         u = await db.users.find_one({"user_id": uid})
         if not u: return {"ok": False, "msg": "nouser"}
         now = datetime.datetime.utcnow()
