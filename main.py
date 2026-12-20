@@ -5842,16 +5842,33 @@ async def web_ui(request: Request):
             .detail-views-line { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; color: #94A3B8; font-size: 12.5px; margin: 2px 0 12px 0; }
             .detail-views-line b { color: #E2E8F0; }
             .dvl-item { display: inline-flex; align-items: center; gap: 5px; }
-            /* ❤️👁🔗 ডিটেইল-বক্স (মালিকের নতুন নির্দেশ — BD Viral Box-এর মতো): লাইক/ভিউ/শেয়ার তিন-চিপ রো */
-            .detail-views-line.dvs-row { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; margin: 6px 0 14px 0; }
-            .dvs-chip { display: flex; align-items: center; justify-content: center; gap: 7px; background: rgba(59,130,246,.07); border: 1px solid rgba(148,163,184,.16); border-radius: 12px; padding: 11px 6px; font-size: 12.5px; font-weight: 800; color: #94A3B8; cursor: pointer; transition: transform .15s ease, background .2s ease, border-color .2s ease, color .2s ease; font-family: inherit; }
+            /* ❤️👁🔗 ডিটেইল-বক্স (মালিকের নির্দেশ — BD Viral Box-এর স্ক্রিনশট-২ সেম-টু-সেম): লাইক/ভিউ/শেয়ার তিন-চিপ রো।
+               🆕 ২৩শ রাউন্ড: কালার এখন BD Viral Box-এর হুবহু — লাইক=লাল-গোলাপি (#f87171), ভিউ=কমলা (#f59e0b),
+               শেয়ার=সবুজ (#4ade80) — আমাদের থিম-কালার নয় (মালিক: "ওই কমলার কালারটাই হবে")। */
+            .detail-views-line.dvs-row { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; margin: 6px 0 26px 0; position: relative; }
+            .dvs-chip { display: flex; align-items: center; justify-content: center; gap: 7px; background: rgba(15,23,42,.65); border: 1px solid rgba(148,163,184,.16); border-radius: 12px; padding: 11px 6px; font-size: 12.5px; font-weight: 800; color: #94A3B8; cursor: pointer; transition: transform .15s ease, background .2s ease, border-color .2s ease, color .2s ease; font-family: inherit; }
             .dvs-chip svg { flex-shrink: 0; }
             .dvs-chip b { color: #E2E8F0; font-size: 14px; font-variant-numeric: tabular-nums; }
             .dvs-chip:active { transform: scale(.94); }
-            .dvs-like.liked { color: #F87171; border-color: rgba(239,68,68,.5); background: rgba(239,68,68,.13); }
-            .dvs-like.liked b { color: #FCA5A5; }
-            .dvs-view { cursor: default; }
-            .dvs-share { color: #60A5FA; }
+            .dvs-like { border-color: rgba(239,68,68,.5); color: #f87171; }
+            .dvs-like b { color: #f87171; }
+            .dvs-like.liked { color: #fff; border-color: #ef4444; background: linear-gradient(45deg,#ef4444,#b91c1c); animation: likeGlow .6s ease; }
+            .dvs-like.liked b { color: #fff; }
+            .dvs-view { cursor: default; border-color: rgba(245,158,11,.55); color: #f59e0b; }
+            .dvs-view b { color: #f59e0b; }
+            .dvs-share { color: #4ade80; border-color: rgba(34,197,94,.5); }
+            /* 👉 হাত (BD Viral Box-এর সেম অ্যানিমেশন — মালিক: "বারবার ইশারা দিয়ে লাইক করার জন্য ইউজারদেরকে"):
+               লাইক-চিপের ঠিক নিচে বসে 👉 উল্টো ঘুরিয়ে (rotate -90°) উপরের দিকে তাকিয়ে বারবার বাউন্স করে —
+               ইউজারকে "লাইক দাও" ইশারা; লাইক দিলেই সরে যায়, প্রতি মুভিতে আবার ফিরে আসে। */
+            .like-hand { position: absolute; left: 24px; bottom: -24px; font-size: 22px; animation: handPointUp 1.1s ease-in-out infinite; filter: drop-shadow(0 2px 6px rgba(0,0,0,.6)); z-index: 2; pointer-events: none; }
+            @keyframes handPointUp { 0%,100% { transform: rotate(-90deg) translateY(0) scale(1); } 50% { transform: rotate(-90deg) translateY(-6px) scale(1.15); } }
+            @media (prefers-reduced-motion: reduce) { .like-hand { animation: none !important; } }
+            /* 🎬 কার্ড-স্ট্যাট (মালিকের নির্দেশ — BD Viral Box-এর স্ক্রিনশট-১ সেম-টু-সেম কালার):
+               👁 চোখ + ❤️ হার্ট = BD Viral-এর কমলা (#f59e0b) — থিম/ধূসর কালার নয়;
+               "কত-মিনিট-আগে" ও তারিখ আগের কালারেই থাকবে (.time-ago অক্ষত)। */
+            .cstat { display: inline-flex; align-items: center; gap: 4px; color: #f59e0b; font-weight: 800; font-size: 11.5px; }
+            .cstat i { font-size: .95em; }
+            .cstat + .cstat { margin-left: 11px; }
             /* ⏳ প্রতি-ফাইল আনলক কাউন্টডাউন টাইমার (ডাউনলোড-বাটনের ভিতরে, BD Viral Box-স্টাইল) */
             .dl-timer { display: inline-flex; align-items: center; gap: 5px; background: rgba(16,185,129,.13); border: 1px solid rgba(16,185,129,.45); color: #34D399; border-radius: 999px; padding: 4px 10px; font-size: 11.5px; font-weight: 800; font-variant-numeric: tabular-nums; letter-spacing: .4px; box-shadow: 0 0 10px rgba(16,185,129,.12); }
             .dl-timer .tl-ico { font-size: 12px; animation: timerPulse 2s ease-in-out infinite; }
@@ -7713,7 +7730,7 @@ async def web_ui(request: Request):
                             <div class="mini-rank">#${rank}</div>
                             <div class="mini-title">${m.title}</div>
                             ${tpills ? `<div class="mini-pills"><i class="fa-solid fa-film"></i> ${tpills}</div>` : ''}
-                            <div class="mini-meta">👁 ${m.views || 0}${timeAgo(m.created_at) ? ' • ' + timeAgo(m.created_at) : ''}</div>
+                            <div class="mini-meta"><span class="cstat"><i class="fa-solid fa-eye"></i> ${m.views || 0}</span>${m.likes ? ' <span class="cstat"><i class="fa-solid fa-heart"></i> ' + fmtCount(m.likes) + '</span>' : ''}${timeAgo(m.created_at) ? ' • ' + timeAgo(m.created_at) : ''}</div>
                         </div>
                         `;
                     }).join('');
@@ -7893,15 +7910,15 @@ async def web_ui(request: Request):
                 /* 🛠 মালিকের রিকোয়েস্ট: "+N" পিল বাদ — যতগুলো ক্যাটাগরি আছে সবগুলোই ট্যাগ হিসেবে দেখাবে */
                 let catPills = catList.map(function(c) { return '<span class="poster-cat' + (c === '18+' ? ' adult' : '') + '">' + c + '</span>'; }).join('');
                 let pills = qualityPillsFrom(filesArr.map(function(f) { return f.quality; }), m.quality);
-                // ⏱ মেটা-লাইন: আগে "👁 ভিউ", এরপর "X মিনিট আগে", শেষে "৬ ডিসেম্বর, ২০২৬"
+                // ⏱ মেটা-লাইন (🆕 ২৩শ রাউন্ড — মালিকের নির্দেশ, BD Viral Box-এর স্ক্রিনশট-১ সেম-টু-সেম):
+                // বামে 👁 চোখ + ❤️ হার্ট — দুটোই BD Viral-এর কমলা (#f59e0b), থিম-কালার নয়;
+                // ভিউ ১০০% রিয়েল (আগের মতোই)। ডানে "X মিনিট আগে • তারিখ" — আগের কালারেই (.time-ago অক্ষত)।
                 // (ভিউ = পোস্টার/পোস্ট খুললেই কাউন্ট হয় — openDetail-এ countView আগে থেকেই আছে)
-                let metaBits = [];
-                metaBits.push('👁 ' + (m.views || 0));
-                if (m.likes) metaBits.push('❤️ ' + fmtCount(m.likes));
                 let agoTxt = timeAgo(m.created_at);
-                if (agoTxt) metaBits.push(agoTxt);
                 let dateTxt = bnFullDate(m.created_at);
-                if (dateTxt) metaBits.push(dateTxt);
+                let cardStats = '<span class="cstat"><i class="fa-solid fa-eye"></i> ' + (m.views || 0) + '</span>' +
+                    '<span class="cstat"><i class="fa-solid fa-heart"></i> ' + fmtCount(m.likes || 0) + '</span>';
+                let cardRight = [agoTxt, dateTxt].filter(Boolean).join(' • ');
 
     return `<div class="movie-card" ${clickAction}>
                 <div style="position: relative; flex-shrink: 0;">
@@ -7913,9 +7930,8 @@ async def web_ui(request: Request):
                 <div class="movie-info">
                     <div class="movie-title">${m.title}</div>
                     <div class="movie-meta-row">
-                        <div class="left-meta">
-                            ${metaBits.length ? `<span class="time-ago">${metaBits.join(' • ')}</span>` : ''}
-                        </div>
+                        <div class="left-meta">${cardStats}</div>
+                        ${cardRight ? `<div class="right-meta"><span class="time-ago">${cardRight}</span></div>` : ''}
                     </div>
                 </div>
                 <button class="fav-btn ${isFav ? 'active' : ''}" onclick="event.stopPropagation(); toggleFav('${m._id}', this)"><i class="fa-solid fa-heart"></i></button>
@@ -8120,7 +8136,8 @@ async def web_ui(request: Request):
                     <span class="dvs-chip dvs-view"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg> <b id="detailViewsNum">${m.views || 0}</b> ভিউ</span>
                     <button class="dvs-chip dvs-share" onclick="event.stopPropagation(); shareMovie()">
                         <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><path d="M14 9V5l7 7-7 7v-4.1c-5 0-8.5 1.6-11 5.1 1-5 4-10 11-11z"/></svg> শেয়ার
-                    </button>`;
+                    </button>
+                    <span class="like-hand" id="likeHand" style="display:${m.liked ? 'none' : 'block'}">👉</span>`;
                 // ⏳ এই মুভির আনলক-হওয়া ফাইলগুলোর মেয়াদ (ডিটেইলস API থেকে) — ডাউনলোড-বাটনের টাইমার চিপে বসবে
                 (filesArr || []).forEach(function(f) { if (f && f.is_unlocked && f.unlock_exp) fileUnlockExp[String(f.id)] = f.unlock_exp; });
                 // 📁 ক্যাটাগরি-ফোল্ডার চিপ (মালিক: "ফোল্ডারের ভিতর জিনিসটা সুন্দর লাগে") — মুভি#-চিপ নেই (দরকার নেই)
@@ -8231,11 +8248,13 @@ async def web_ui(request: Request):
                 let catList = (m.categories || []).map(function(c) { return catDisp(c); });
                 let catPills = catList.map(function(c) { return '<span class="poster-cat">' + escHtml(c) + '</span>'; }).join('');
                 let pills = qualityPillsFrom(m.qualities || [], m.quality);
-                let metaBits = [];
-                metaBits.push('👁 ' + fmtCount(m.views || 0));
-                if (m.likes) metaBits.push('❤️ ' + fmtCount(m.likes));
-                let agoTxt = timeAgo(m.created_at); if (agoTxt) metaBits.push(agoTxt);
-                let dateTxt = bnFullDate(m.created_at); if (dateTxt) metaBits.push(dateTxt);
+                /* 🆕 ২৩শ রাউন্ড (মালিকের নির্দেশ — BD Viral Box সেম): কমলা 👁+❤️ বামে,
+                   "কত-মিনিট-আগে • তারিখ" আগের কালারে (.time-ago) ডানে */
+                let agoTxt = timeAgo(m.created_at);
+                let dateTxt = bnFullDate(m.created_at);
+                let mStats = '<span class="cstat"><i class="fa-solid fa-eye"></i> ' + fmtCount(m.views || 0) + '</span>' +
+                    '<span class="cstat"><i class="fa-solid fa-heart"></i> ' + fmtCount(m.likes || 0) + '</span>';
+                let mRight = [agoTxt, dateTxt].filter(Boolean).join(' • ');
                 return '<div class="movie-card" onclick="openMoreMovie(' + i + ')">' +
                     '<div style="position: relative; flex-shrink: 0;">' +
                     '<img src="/api/image/' + (m.photo_id || '') + '" style="width: 100%; aspect-ratio: 16/9; object-fit: cover;" loading="lazy">' +
@@ -8243,9 +8262,9 @@ async def web_ui(request: Request):
                     (pills ? '<div class="quality-pills"><i class="fa-solid fa-film"></i> ' + pills + '</div>' : '') +
                     '</div>' +
                     '<div class="movie-info"><div class="movie-title">' + escHtml(m.title) + '</div>' +
-                    '<div class="movie-meta-row"><div class="left-meta">' +
-                    (metaBits.length ? '<span class="time-ago">' + metaBits.join(' • ') + '</span>' : '') +
-                    '</div></div></div>' +
+                    '<div class="movie-meta-row"><div class="left-meta">' + mStats + '</div>' +
+                    (mRight ? '<div class="right-meta"><span class="time-ago">' + mRight + '</span></div>' : '') +
+                    '</div></div>' +
                     '<button class="fav-btn ' + (isFav ? 'active' : '') + '" onclick="event.stopPropagation(); toggleFav(\\'' + (m.doc_id || '') + '\\', this)"><i class="fa-solid fa-heart"></i></button>' +
                     '</div>';
             }
@@ -8310,6 +8329,9 @@ async def web_ui(request: Request):
                 if (ic) ic.className = 'fa-' + (liked ? 'solid' : 'regular') + ' fa-heart';
                 let c = document.getElementById('likeCount');
                 if (c && c.innerText !== fmtCount(count)) { c.innerText = fmtCount(count); c.classList.remove('bump'); void c.offsetWidth; c.classList.add('bump'); }
+                /* 👉 হাত (BD Viral Box-এর মতো): লাইক দিলেই সরে যায়, না দিলে বারবার ইশারা করতেই থাকে — প্রতি মুভিতে আবার ফিরে আসে */
+                let hand = document.getElementById('likeHand');
+                if (hand) hand.style.display = liked ? 'none' : 'block';
             }
             async function toggleLike() {
                 if (!activeDetailMovie) return;
@@ -9944,8 +9966,9 @@ async def web_ui(request: Request):
                     const pills = qualityPillsFrom((m.files || []).map(function(f) { return f.quality; }), m.quality);
                     const metaBits = [];
                     if (catList.length) metaBits.push(escHtml(catList[0]));
-                    if (m.views) metaBits.push('👁 ' + m.views);
-                    if (m.likes) metaBits.push('❤️ ' + m.likes);
+                    /* 🆕 ২৩শ রাউন্ড: 👁+❤️ BD Viral-এর কমলায় (#f59e0b) — বাকি মেটা আগের কালারেই */
+                    if (m.views) metaBits.push('<span class="cstat"><i class="fa-solid fa-eye"></i> ' + m.views + '</span>');
+                    if (m.likes) metaBits.push('<span class="cstat"><i class="fa-solid fa-heart"></i> ' + m.likes + '</span>');
                     if (timeAgo(m.created_at)) metaBits.push(timeAgo(m.created_at));
                     return '<div class="spot-card" onclick="spotOpen(' + i + ')">' +
                         '<div class="spot-imgwrap">' +
@@ -10054,7 +10077,7 @@ async def web_ui(request: Request):
                             '<img src="/api/image/' + m.photo_id + '" loading="lazy" alt="' + m.title + '">' +
                             (isNewUpload(m) ? '<div class="mini-new">NEW</div>' : '') +
                             '<div class="mini-title">' + m.title + '</div>' +
-                            '<div class="mini-meta">👁 '  + (m.views || 0) + (m.likes ? ' • ❤️ ' + m.likes : '') + (timeAgo(m.created_at) ? ' • ' + timeAgo(m.created_at) : '') + '</div>' +
+                            '<div class="mini-meta"><span class="cstat"><i class="fa-solid fa-eye"></i> '  + (m.views || 0) + '</span>' + (m.likes ? ' <span class="cstat"><i class="fa-solid fa-heart"></i> ' + m.likes + '</span>' : '') + (timeAgo(m.created_at) ? ' • ' + timeAgo(m.created_at) : '') + '</div>' +
                             '</div>';
                     }).join('');
                     wrap.style.display = 'block';
@@ -10094,7 +10117,7 @@ async def web_ui(request: Request):
                     '</div>' +
                     '<div class="hist-body">' +
                     '<div class="hist-title">' + m.title + '</div>' +
-                    '<div class="hist-meta"><span>👁 ' + (m.views || 0) + (m.likes ? ' • ❤️ ' + m.likes : '') + (bnFullDate(m.created_at) ? ' • ' + bnFullDate(m.created_at) : '') + '</span><span class="hist-watch">Watch Now →</span></div>' +
+                    '<div class="hist-meta"><span><span class="cstat"><i class="fa-solid fa-eye"></i> ' + (m.views || 0) + '</span>' + (m.likes ? ' <span class="cstat"><i class="fa-solid fa-heart"></i> ' + m.likes + '</span>' : '') + (bnFullDate(m.created_at) ? ' • ' + bnFullDate(m.created_at) : '') + '</span><span class="hist-watch">Watch Now →</span></div>' +
                     '</div></div>';
             }
             function renderHistoryStrip() {
