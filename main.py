@@ -378,6 +378,74 @@ async def backfill_movie_views():
     except Exception as e:
         print(f"⚠️ view backfill warning — বট তবুও চলবে: {e}")
 
+# ==========================================
+# ❤️ লাইক সিস্টেম (মালিকের নতুন নির্দেশ — BD Viral Box-এর মতো ❤️+👁 কার্ড):
+#   • পুরনো মুভি (ফিচার-আগের): ভিউ দেখে **আনুমানিক লাইক** বসবে — সাধারণ মুভিতে ৩-২০,
+#     বেশি ভিউয়ের জনপ্রিয় টাইটেলে (Bachelor Point...) ১০০ পর্যন্ত। টাইটেল-হ্যাশ-নির্ধারিত
+#     রেশিও → একই মুভিতে সবসময় একই সংখ্যা (প্রতি রিলোডে বদলাবে না)।
+#     ব্যাকফিল **একবারই** চলে (like_backfill_v1_done ফ্ল্যাগ) — এরপর নতুন আপলোডের লাইক
+#     **১০০% রিয়েল**: ইউজার ❤️ চাপলে জমবে, আবার চাপলে কমবে (/api/web/like/toggle)।
+#   • ফেক লাইক বাস্তবায়ন: movie_likes-এর users অ্যারেতে synthetic negative uid (-1,-2,...)
+#     — রিয়েল ইউজারের uid পজিটিভ, তাই লাইক-টগলের $pull শুধু নিজের লাইকই তোলে।
+# ==========================================
+def _fake_likes_for_title(title: str, views: int) -> int:
+    """❤️ ভিউ দেখে আনুমানিক লাইক হিসাব — ভিউয়ের ~১৫-৩৫% (টাইটেল-হ্যাশ-নির্ধারিত), ন্যূনতম ৩, সর্বোচ্চ ১৫০।
+    বেশি ভিউ = বেশি লাইক: ২৮ ভিউ → ~৫-১০, ১০০ ভিউ → ~১৫-৩৫, ৫০০+ ভিউ → ~১০০-১৫০ (জনপ্রিয় সিরিজ)।"""
+    try:
+        views = int(views or 0)
+    except Exception:
+        views = 0
+    h = int(hashlib.md5(str(title).encode("utf-8")).hexdigest()[:8], 16)
+    ratio = 0.15 + (h % 100) / 100.0 * 0.20  # 0.15 – 0.35 (টাইটেল অনুযায়ী স্থির)
+    likes = int(round(views * ratio))
+    return max(3, min(150, likes if likes > 0 else 3))
+
+async def backfill_movie_likes():
+    """❤️ ফিচার-আগের পুরনো মুভিগুলোতে আনুমানিক লাইক বসানো — শুধু একবার (like_backfill_v1_done)।
+    এক টাইটেলের সব এন্ট্রির ভিউ যোগ করে হিসাব → movie_likes ডক (synthetic uid)। নতুন আপলোড
+    এর পরে হলে এই লিস্টে পড়বে না — ওগুলোর লাইক ইউজারের রিয়েল ট্যাপে জমবে।"""
+    try:
+        if await db.settings.find_one({"id": "like_backfill_v1_done"}):
+            return
+        rows = await db.movies.aggregate([{"$group": {"_id": "$title", "views": {"$sum": "$views"}}}]).to_list(None)
+        existing = set()
+        async for d in db.movie_likes.find({}, {"key": 1}):
+            existing.add(str(d.get("key") or ""))
+        added = 0
+        for r in rows or []:
+            t = str(r.get("_id") or "").strip()
+            if not t or t in existing:
+                continue  # লাইক-ডক আগে থেকেই আছে (রিয়েল লাইক জমেছে) — ছুঁই না
+            n = _fake_likes_for_title(t, r.get("views") or 0)
+            # $setOnInsert: একই মুহূর্তে কেউ রিয়েল লাইক দিলে সেটা নষ্ট হবে না
+            await db.movie_likes.update_one({"key": t}, {"$setOnInsert": {"users": [-i for i in range(1, n + 1)]}}, upsert=True)
+            added += 1
+        await db.settings.update_one({"id": "like_backfill_v1_done"},
+                                     {"$set": {"done_at": datetime.datetime.utcnow(), "added": added}}, upsert=True)
+        print(f"❤️ লাইক-ব্যাকফিল: পুরনো {added}টা টাইটেলে আনুমানিক লাইক বসেছে (নতুন আপলোড রিয়েল লাইকে থাকবে)।")
+    except Exception as e:
+        print(f"⚠️ like backfill warning — বট তবুও চলবে: {e}")
+
+async def attach_likes_to(rows):
+    """❤️ টাইটেল-গ্রুপ করা মুভি-রো-গুলোতে লাইক-কাউন্ট জুড়ে দেওয়া (movie_likes: এক টাইটেল = এক ডক)।
+    হোম/ক্যাটাগরি/সার্চ/ট্রেন্ডিং/আজকের-আপলোড/হিস্ট্রি/মিক্স-লিস্ট — সব কার্ডে ❤️ ব্যাজের ডাটা এখান থেকে যায়।"""
+    try:
+        if not rows: return rows
+        titles = []
+        for r in rows:
+            t = str(r.get("title") or r.get("_id") or "")
+            if t and t not in titles: titles.append(t)
+        if not titles: return rows
+        cmap = {}
+        async for d in db.movie_likes.find({"key": {"$in": titles}}, {"key": 1, "users": 1}):
+            cmap[str(d.get("key") or "")] = len(d.get("users") or [])
+        for r in rows:
+            t = str(r.get("title") or r.get("_id") or "")
+            r["likes"] = cmap.get(t, 0)
+    except Exception as e:
+        print(f"⚠️ attach_likes warning: {e}")
+    return rows
+
 async def get_setting(key, default=None):
     """⚙️ সেটিং রিডার — ad_wait / ad_count / banners সব এক জায়গা থেকে"""
     try:
@@ -4862,6 +4930,7 @@ async def get_trending_movies():
             try: m["files"] = sort_series_files(m["files"])
             except Exception: pass
             m["_id"] = str(m["_id"])
+        await attach_likes_to(movies)  # ❤️ ট্রেন্ডিং-কার্ডেও 👁 ভিউয়ের পাশে ❤️ লাইক
         return movies
     except Exception as e:
         return []
@@ -4873,6 +4942,7 @@ async def get_recent_movies():
         movies = await db.movies.find({"$nor": ADULT_MATCH_OR}).sort("created_at", -1).limit(10).to_list(10)
         for m in movies:
             m["_id"] = str(m["_id"])
+        await attach_likes_to(movies)  # ❤️ লাইক-কাউন্ট জুড়ে দেওয়া
         return movies
     except Exception as e:
         return []
@@ -4905,7 +4975,10 @@ async def _more_mixed_rows(exclude_title: str = "", n: int = MORE_CONTENT_TOTAL)
                       "created_at": 1, "year": 1, "categories": 1, "doc_id": 1,
                       "quality": 1, "qualities": 1}},
     ]
-    try: return await db.movies.aggregate(pipeline).to_list(int(n))
+    try:
+        rows = await db.movies.aggregate(pipeline).to_list(int(n))
+        await attach_likes_to(rows)  # ❤️ মিক্স-লিস্টের কার্ডেও 👁 ভিউয়ের পাশে ❤️ লাইক
+        return rows
     except Exception: return []
 
 @app.get("/api/movies/more")
@@ -5769,6 +5842,20 @@ async def web_ui(request: Request):
             .detail-views-line { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; color: #94A3B8; font-size: 12.5px; margin: 2px 0 12px 0; }
             .detail-views-line b { color: #E2E8F0; }
             .dvl-item { display: inline-flex; align-items: center; gap: 5px; }
+            /* ❤️👁🔗 ডিটেইল-বক্স (মালিকের নতুন নির্দেশ — BD Viral Box-এর মতো): লাইক/ভিউ/শেয়ার তিন-চিপ রো */
+            .detail-views-line.dvs-row { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; margin: 6px 0 14px 0; }
+            .dvs-chip { display: flex; align-items: center; justify-content: center; gap: 7px; background: rgba(59,130,246,.07); border: 1px solid rgba(148,163,184,.16); border-radius: 12px; padding: 11px 6px; font-size: 12.5px; font-weight: 800; color: #94A3B8; cursor: pointer; transition: transform .15s ease, background .2s ease, border-color .2s ease, color .2s ease; font-family: inherit; }
+            .dvs-chip svg { flex-shrink: 0; }
+            .dvs-chip b { color: #E2E8F0; font-size: 14px; font-variant-numeric: tabular-nums; }
+            .dvs-chip:active { transform: scale(.94); }
+            .dvs-like.liked { color: #F87171; border-color: rgba(239,68,68,.5); background: rgba(239,68,68,.13); }
+            .dvs-like.liked b { color: #FCA5A5; }
+            .dvs-view { cursor: default; }
+            .dvs-share { color: #60A5FA; }
+            /* ⏳ প্রতি-ফাইল আনলক কাউন্টডাউন টাইমার (ডাউনলোড-বাটনের ভিতরে, BD Viral Box-স্টাইল) */
+            .dl-timer { display: inline-flex; align-items: center; gap: 5px; background: rgba(16,185,129,.13); border: 1px solid rgba(16,185,129,.45); color: #34D399; border-radius: 999px; padding: 4px 10px; font-size: 11.5px; font-weight: 800; font-variant-numeric: tabular-nums; letter-spacing: .4px; box-shadow: 0 0 10px rgba(16,185,129,.12); }
+            .dl-timer .tl-ico { font-size: 12px; animation: timerPulse 2s ease-in-out infinite; }
+            @keyframes timerPulse { 0%,100% { opacity: 1; transform: scale(1); } 50% { opacity: .55; transform: scale(1.12); } }
             .dvl-dot { color: #475569; }
             .dvl-sub { color: #64748B; font-size: 11px; }
             .sound-help-box { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; background: linear-gradient(135deg, rgba(251, 191, 36, 0.14), rgba(251, 191, 36, 0.05)); border: 1px solid rgba(251, 191, 36, 0.55); color: #FDE68A; border-radius: 14px; padding: 12px 14px; font-size: 12.5px; cursor: pointer; margin-bottom: 12px; font-family: 'Hind Siliguri', 'Inter', sans-serif; }
@@ -7810,6 +7897,7 @@ async def web_ui(request: Request):
                 // (ভিউ = পোস্টার/পোস্ট খুললেই কাউন্ট হয় — openDetail-এ countView আগে থেকেই আছে)
                 let metaBits = [];
                 metaBits.push('👁 ' + (m.views || 0));
+                if (m.likes) metaBits.push('❤️ ' + fmtCount(m.likes));
                 let agoTxt = timeAgo(m.created_at);
                 if (agoTxt) metaBits.push(agoTxt);
                 let dateTxt = bnFullDate(m.created_at);
@@ -7900,7 +7988,7 @@ async def web_ui(request: Request):
                     let isFree = f.is_unlocked || isUserVip || unlockState.unlocked || clientUnlockedFiles.has(String(f.id));
                     let fq = (f.quality && f.quality !== 'Main') ? f.quality : 'HD';
                     let tagBadge = (st.tag && f.id === newEpId) ? `<span class="ep-tag-badge ${st.tag === 'NEW' ? 'tag-new' : 'tag-end'}">${st.tag}</span>` : '';
-                    return `<button class="dl-file-btn ${isFree ? 'unlocked' : ''}" style="animation-delay:${(i * 0.05).toFixed(2)}s" onclick="handleFileClick('${f.id}', ${isFree ? 'true' : 'false'}, ${st.isAdult ? 'true' : 'false'})"><span><i class="fa-solid fa-${isFree ? 'lock-open' : 'lock'}"></i> Download ${fq}</span>${tagBadge}<i class="fa-solid fa-chevron-right dl-chev"></i></button>`;
+                    return `<button class="dl-file-btn ${isFree ? 'unlocked' : ''}" style="animation-delay:${(i * 0.05).toFixed(2)}s" onclick="handleFileClick('${f.id}', ${isFree ? 'true' : 'false'}, ${st.isAdult ? 'true' : 'false'})"><span><i class="fa-solid fa-${isFree ? 'lock-open' : 'lock'}"></i> Download ${fq}</span>${dlTimerChip(f.id, fileUnlockExp[String(f.id)])}${tagBadge}<i class="fa-solid fa-chevron-right dl-chev"></i></button>`;
                 }).join('');
                 // ১টার বেশি পেজ হলে উপরে পেজ-চিপস + ‹ › তীর + ⇅ ক্রম-টগল বসবে; ১ পেজ হলে বাটনগুলোই শুধু (আগের মতো)
                 if (totalPages > 1) {
@@ -7933,7 +8021,7 @@ async def web_ui(request: Request):
                     const comboHtml = comboFiles.map(function(f) {
                         let isFree = f.is_unlocked || isUserVip || unlockState.unlocked || clientUnlockedFiles.has(String(f.id));
                         let fq = (f.quality && f.quality !== 'Main') ? f.quality : 'HD';
-                        return `<button class="dl-file-btn ${isFree ? 'unlocked' : ''}" onclick="handleFileClick('${f.id}', ${isFree ? 'true' : 'false'}, ${st.isAdult ? 'true' : 'false'})"><span><i class="fa-solid fa-${isFree ? 'lock-open' : 'lock'}"></i> Download ${fq}</span><i class="fa-solid fa-chevron-right dl-chev"></i></button>`;
+                        return `<button class="dl-file-btn ${isFree ? 'unlocked' : ''}" onclick="handleFileClick('${f.id}', ${isFree ? 'true' : 'false'}, ${st.isAdult ? 'true' : 'false'})"><span><i class="fa-solid fa-${isFree ? 'lock-open' : 'lock'}"></i> Download ${fq}</span>${dlTimerChip(f.id, fileUnlockExp[String(f.id)])}<i class="fa-solid fa-chevron-right dl-chev"></i></button>`;
                     }).join('');
                     btnsHtml = (comboPos === 'top') ? (comboHtml + btnsHtml) : (btnsHtml + comboHtml);
                 }
@@ -8022,7 +8110,19 @@ async def web_ui(request: Request):
                 let epMeta = epRangeLabel(quals);
                 let qualsShow = epMeta ? quals.filter(function(q) { return !/^(?:EP|AP|Episode)\\s*[._\\-#]?\\s*\\d/i.test(String(q)); }) : quals;
                 let qualsText = epMeta ? [epMeta].concat(qualsShow).join(' • ') : quals.join(' • ');
-                document.getElementById('detailViewsLine').innerHTML = `<span class="dvl-item"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg> <b id="detailViewsNum">${m.views || 0}</b> বার দেখা হয়েছে</span> <span class="dvl-dot">•</span> <span class="dvl-item"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M7 4v16M17 4v16M2 9h5M2 15h5M17 9h5M17 15h5"/></svg> ${bnDigit(quals.length || 1)} টি কোয়ালিটি${qualsText ? ' <span class="dvl-sub">(' + qualsText + ')</span>' : ''}</span>`;
+                /* ❤️👁🔗 ডিটেল-বক্স (মালিকের নতুন নির্দেশ — BD Viral Box-এর মতো):
+                   "N বার দেখা হয়েছে • N টি কোয়ালিটি" লাইনের বদলে এই বক্সেই ❤️ লাইক (পপ+হার্ট-বার্স্ট অ্যানিমেশনসহ) + 👁 ভিউ + 🔗 শেয়ার — তিনটা চিপ */
+                document.getElementById('detailViewsLine').classList.add('dvs-row');
+                document.getElementById('detailViewsLine').innerHTML = `
+                    <button id="likeBtn" class="dvs-chip dvs-like ${m.liked ? 'liked' : ''}" onclick="event.stopPropagation(); toggleLike()">
+                        <i class="fa-${m.liked ? 'solid' : 'regular'} fa-heart"></i> <b id="likeCount">${fmtCount(m.likes || 0)}</b> লাইক
+                    </button>
+                    <span class="dvs-chip dvs-view"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg> <b id="detailViewsNum">${m.views || 0}</b> ভিউ</span>
+                    <button class="dvs-chip dvs-share" onclick="event.stopPropagation(); shareMovie()">
+                        <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><path d="M14 9V5l7 7-7 7v-4.1c-5 0-8.5 1.6-11 5.1 1-5 4-10 11-11z"/></svg> শেয়ার
+                    </button>`;
+                // ⏳ এই মুভির আনলক-হওয়া ফাইলগুলোর মেয়াদ (ডিটেইলস API থেকে) — ডাউনলোড-বাটনের টাইমার চিপে বসবে
+                (filesArr || []).forEach(function(f) { if (f && f.is_unlocked && f.unlock_exp) fileUnlockExp[String(f.id)] = f.unlock_exp; });
                 // 📁 ক্যাটাগরি-ফোল্ডার চিপ (মালিক: "ফোল্ডারের ভিতর জিনিসটা সুন্দর লাগে") — মুভি#-চিপ নেই (দরকার নেই)
                 let _cats = (m.categories || []).filter(function(c) { return c && c !== 'Adult Content'; });
                 document.getElementById('detailFolderChip').innerHTML = _cats.length ? _cats.slice(0, 3).map(function(c) { return `<span class="folder-cat-chip"><svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor"><path d="M10 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z"/></svg> ${catDisp(c)}</span>`; }).join('') : '';
@@ -8056,7 +8156,7 @@ async def web_ui(request: Request):
                     renderSeriesPage(1);
                 } else {
                     let isFree = isUserVip || unlockState.unlocked || clientUnlockedFiles.has(String(m._id));
-                    btnsHtml = `<button class="dl-file-btn ${isFree ? 'unlocked' : ''}" onclick="handleFileClick('${m._id}', ${isFree ? 'true' : 'false'}, ${isAdult ? 'true' : 'false'})"><span><i class="fa-solid fa-${isFree ? 'lock-open' : 'lock'}"></i> Download ${quals[0]}</span><i class="fa-solid fa-chevron-right dl-chev"></i></button>`;
+                    btnsHtml = `<button class="dl-file-btn ${isFree ? 'unlocked' : ''}" onclick="handleFileClick('${m._id}', ${isFree ? 'true' : 'false'}, ${isAdult ? 'true' : 'false'})"><span><i class="fa-solid fa-${isFree ? 'lock-open' : 'lock'}"></i> Download ${quals[0]}</span>${dlTimerChip(m._id, fileUnlockExp[String(m._id)])}<i class="fa-solid fa-chevron-right dl-chev"></i></button>`;
                 }
 
                 if (filesArr.length === 0) document.getElementById('fileButtonsContainer').innerHTML = btnsHtml;
@@ -8133,6 +8233,7 @@ async def web_ui(request: Request):
                 let pills = qualityPillsFrom(m.qualities || [], m.quality);
                 let metaBits = [];
                 metaBits.push('👁 ' + fmtCount(m.views || 0));
+                if (m.likes) metaBits.push('❤️ ' + fmtCount(m.likes));
                 let agoTxt = timeAgo(m.created_at); if (agoTxt) metaBits.push(agoTxt);
                 let dateTxt = bnFullDate(m.created_at); if (dateTxt) metaBits.push(dateTxt);
                 return '<div class="movie-card" onclick="openMoreMovie(' + i + ')">' +
@@ -8168,6 +8269,9 @@ async def web_ui(request: Request):
                        আনলক করা 480p/720p আবার ঢুকলেও এখন 🔓 দেখাবে, আনলক-মোডাল আর আসবে না */
                     try { (d.movie.files || []).forEach(function(f) { if (f.is_unlocked) clientUnlockedFiles.add(String(f.id)); }); } catch(e2) {}
                     renderDetailsPage(activeDetailMovie);
+                    // ❤️ লাইক/শেয়ার স্ট্যাট আপডেট (ডিটেইলস API) — লাইক-চিপ সাথে সাথে ফ্রেশ
+                    if (typeof d.likes === 'number') { detailStats.likes = d.likes; setLikeUI(!!d.liked, d.likes); }
+                    if (typeof d.shares === 'number') detailStats.shares = d.shares;
                     // 👁 ডিটেইলস API-র আসল ভিউ কাউন্ট দিয়ে ভিউ-লাইন আপডেট (১০ম রাউন্ডে স্ট্যাট-রো সরানো — শুধু ভিউ+কোয়ালিটি লাইন)
                     if (typeof d.views === 'number') { let vEl = document.getElementById('detailViewsNum'); if (vEl) vEl.innerText = d.views; }
                 } catch(e) {}
@@ -8198,11 +8302,14 @@ async def web_ui(request: Request):
                 el.classList.remove('bump'); void el.offsetWidth; el.classList.add('bump');
             }
             function setLikeUI(liked, count) {
+                /* ❤️ লাইক-চিপ (ডিটেল-বক্স) আপডেট — হার্ট সলিড/রেগুলার + কাউন্ট-বাম্প */
                 let b = document.getElementById('likeBtn');
+                if (!b) return;
                 b.classList.toggle('liked', !!liked);
-                b.innerHTML = `<i class="fa-${liked ? 'solid' : 'regular'} fa-heart"></i> ${liked ? 'Liked' : 'Like'} · ${fmtCount(count)}`;
-                let sl = document.getElementById('statLikes');
-                if (sl.innerText !== fmtCount(count)) { sl.innerText = fmtCount(count); bumpStat('statLikes'); }
+                let ic = b.querySelector('i');
+                if (ic) ic.className = 'fa-' + (liked ? 'solid' : 'regular') + ' fa-heart';
+                let c = document.getElementById('likeCount');
+                if (c && c.innerText !== fmtCount(count)) { c.innerText = fmtCount(count); c.classList.remove('bump'); void c.offsetWidth; c.classList.add('bump'); }
             }
             async function toggleLike() {
                 if (!activeDetailMovie) return;
@@ -8213,9 +8320,8 @@ async def web_ui(request: Request):
                     if (d.ok) {
                         setLikeUI(d.liked, d.likes); detailStats.likes = d.likes;
                         let b = document.getElementById('likeBtn');
-                        b.classList.remove('like-pop'); void b.offsetWidth; b.classList.add('like-pop');
-                        if (d.liked) heartBurst(b);
-                        if (tg.HapticFeedback && tg.HapticFeedback.impactOccurred) { try { tg.HapticFeedback.impactOccurred('light'); } catch(e) {} }
+                        if (b) { b.classList.remove('like-pop'); void b.offsetWidth; b.classList.add('like-pop'); if (d.liked) heartBurst(b); }
+                        if (tg.HapticFeedback && tg.HapticFeedback.impactOccurred) { try { tg.HapticFeedback.impactOccurred('light'); } catch(e2) {} }
                     }
                 } catch(e) {}
             }
@@ -8342,16 +8448,51 @@ async def web_ui(request: Request):
             // (আনলকড হোক বা না হোক), তারপর বিজ্ঞাপন দেখে ফাইল পাবে। 💎 VIP সরাসরি ফাইল পায়।
             // 🔓 আনলক-স্টেট (মালিকের ১০ম রাউন্ড): এই মুভি/সিরিজে সব কোয়ালিটি আনলক কি না —
             // ৪টা অ্যাড (ডিফল্ট, অ্যাডমিন বদলাতে পারে) / ৩০ কয়েন / VIP — সার্ভার থেকে সিঙ্ক হয়
-            let unlockState = {unlocked: false, n: 0, target: 4, vip: false, coins: 0, busy: false, ads_allowed: false, price: 10, all_price: 30, qcount: 1};
+            let unlockState = {unlocked: false, n: 0, target: 4, vip: false, coins: 0, busy: false, ads_allowed: false, price: 10, all_price: 30, qcount: 1, unlock_exp: 0};
             /* 🛠 ফিক্স (মালিকের স্ক্রিনশট-১ — "আনলক করেও আবার লক দেখায়"): সেশন-আনলক সেট —
                এই সেশনে যে কোয়ালিটি আনলক হয়েছে (অ্যাড/কয়েন/ডেলিভারি) তার তালা সাথে সাথে খোলে;
                পেজে ফিরে এলে সার্ভারের ফ্রেশ অবস্থাও (unlocked_files/unlocked_movies) এই সেটে বসে —
                একবার আনলক = বাটন পারমানেন্ট 🔓, আর কখনো লক ফিরে আসবে না */
             let clientUnlockedFiles = new Set();
-            function markFilesUnlocked(ids) {
-                (ids || []).forEach(function(i) { if (i) clientUnlockedFiles.add(String(i)); });
+            let fileUnlockExp = {};  /* ⏳ fileId → আনলক-মেয়াদ (epoch ms) — ডাউনলোড-বাটনের কাউন্টডাউন */
+            function markFilesUnlocked(ids, expMs) {
+                let _e = (expMs && expMs > Date.now()) ? expMs : (Date.now() + 24 * 3600 * 1000);
+                (ids || []).forEach(function(i) { if (i) { clientUnlockedFiles.add(String(i)); if (!isUserVip) fileUnlockExp[String(i)] = _e; } });
                 try { renderSeriesPage(seriesState.page || 1); } catch(e) {}
             }
+            /* ⏳ কাউন্টডাউন টাইমার (BD Viral Box-ের মতো, প্রতি ফাইলের নিজের মেয়াদ): প্রতি সেকেন্ডে সব .dl-timer আপডেট;
+               মেয়াদ শেষ হলে ফাইল আপনি-আপনি আবার লক (সার্ভারের ২৪-ঘণ্টা নিয়মের সাথে মিলে) */
+            function fmtHMS(ms) {
+                if (ms < 0) ms = 0;
+                let s = Math.floor(ms / 1000);
+                let h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
+                return (h < 10 ? '0' : '') + h + ':' + (m < 10 ? '0' : '') + m + ':' + (sec < 10 ? '0' : '') + sec;
+            }
+            function dlTimerChip(fid, exp) {
+                if (!isUserVip && exp && exp > Date.now()) return '<span class="dl-timer" data-exp="' + exp + '" data-fid="' + (fid || '') + '"><span class="tl-ico">⏳</span><span class="tl-txt">' + fmtHMS(exp - Date.now()) + '</span></span>';
+                return '';
+            }
+            function tickDlTimers() {
+                let anyExpired = false, movieExpired = false;
+                document.querySelectorAll('.dl-timer[data-exp]').forEach(function(el) {
+                    let exp = parseInt(el.getAttribute('data-exp') || '0', 10);
+                    if (!exp) return;
+                    let left = exp - Date.now();
+                    let t = el.querySelector('.tl-txt');
+                    if (t) t.innerText = fmtHMS(left);
+                    if (left <= 0) {
+                        anyExpired = true;
+                        let fid = el.getAttribute('data-fid') || '';
+                        if (fid) { clientUnlockedFiles.delete(fid); delete fileUnlockExp[fid]; }
+                        else movieExpired = true;
+                    }
+                });
+                if (anyExpired || movieExpired) {
+                    if (movieExpired) { unlockState.unlocked = false; unlockState.unlock_exp = 0; try { renderUnlockZone(); } catch(e2) {} }
+                    try { renderSeriesPage(seriesState.page || 1); } catch(e3) {}
+                }
+            }
+            setInterval(tickDlTimers, 1000);
             function bnNum(n) { return bnDigit(n); }
             async function loadUnlockState(m) {
                 try {
@@ -8363,6 +8504,11 @@ async def web_ui(request: Request):
                         unlockState.unlocked = !!d.unlocked; unlockState.vip = !!d.vip; unlockState.n = d.n || 0; unlockState.target = d.target || 4; unlockState.coins = d.coins || 0;
                         // 🆕 ১১শ রাউন্ড: কার্ড-রেন্ডারের নতুন ডাটা — অ্যাডস-অপশন ৩+ কোয়ালিটিতে (বা ম্যানুয়াল সুইচে), প্রতি-কোয়ালিটি কয়েন
                         unlockState.ads_allowed = !!d.ads_allowed; unlockState.price = d.price || 10; unlockState.all_price = d.all_price || 30; unlockState.qcount = d.qcount || 1;
+                        /* ⏳ সব-আনলকের মেয়াদ → সব ফাইলের টাইমার বসবে (VIP-ে টাইমার নেই) */
+                        if (d.unlock_exp && !unlockState.vip) {
+                            unlockState.unlock_exp = d.unlock_exp;
+                            (activeDetailMovie.files || []).forEach(function(f) { if (f) fileUnlockExp[String(f.id)] = d.unlock_exp; });
+                        }
                     }
                     else { unlockState.unlocked = isUserVip; }  // API ফেইল করলে VIP-এর কমপক্ষে আনলক থাকবে
                 } catch(e) { if (typeof isUserVip !== 'undefined') unlockState.unlocked = isUserVip; }
@@ -8372,6 +8518,7 @@ async def web_ui(request: Request):
                 let z = document.getElementById('unlockZone'); if (!z) return;
                 if (unlockState.unlocked) {
                     z.innerHTML = `<div class="unlock-banner unlocked"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 9.9-1"/></svg> <span>${unlockState.vip ? '👑 VIP — সব কোয়ালিটি আনলকড (অ্যাড-ফ্রি)' : '✅ সব কোয়ালিটি আনলকড — এখন যেকোনোটা ডাউনলোড করুন!'}</span></div>`;
+                    { let _bch = dlTimerChip('', unlockState.unlock_exp || 0); if (_bch) { let _bnr = z.querySelector('.unlock-banner.unlocked'); if (_bnr) _bnr.insertAdjacentHTML('beforeend', _bch); } }
                     renderSeriesPage(seriesState.page || 1);
                     return;
                 }
@@ -9798,6 +9945,7 @@ async def web_ui(request: Request):
                     const metaBits = [];
                     if (catList.length) metaBits.push(escHtml(catList[0]));
                     if (m.views) metaBits.push('👁 ' + m.views);
+                    if (m.likes) metaBits.push('❤️ ' + m.likes);
                     if (timeAgo(m.created_at)) metaBits.push(timeAgo(m.created_at));
                     return '<div class="spot-card" onclick="spotOpen(' + i + ')">' +
                         '<div class="spot-imgwrap">' +
@@ -9906,7 +10054,7 @@ async def web_ui(request: Request):
                             '<img src="/api/image/' + m.photo_id + '" loading="lazy" alt="' + m.title + '">' +
                             (isNewUpload(m) ? '<div class="mini-new">NEW</div>' : '') +
                             '<div class="mini-title">' + m.title + '</div>' +
-                            '<div class="mini-meta">👁 ' + (m.views || 0) + (timeAgo(m.created_at) ? ' • ' + timeAgo(m.created_at) : '') + '</div>' +
+                            '<div class="mini-meta">👁 '  + (m.views || 0) + (m.likes ? ' • ❤️ ' + m.likes : '') + (timeAgo(m.created_at) ? ' • ' + timeAgo(m.created_at) : '') + '</div>' +
                             '</div>';
                     }).join('');
                     wrap.style.display = 'block';
@@ -9946,7 +10094,7 @@ async def web_ui(request: Request):
                     '</div>' +
                     '<div class="hist-body">' +
                     '<div class="hist-title">' + m.title + '</div>' +
-                    '<div class="hist-meta"><span>👁 ' + (m.views || 0) + (bnFullDate(m.created_at) ? ' • ' + bnFullDate(m.created_at) : '') + '</span><span class="hist-watch">Watch Now →</span></div>' +
+                    '<div class="hist-meta"><span>👁 ' + (m.views || 0) + (m.likes ? ' • ❤️ ' + m.likes : '') + (bnFullDate(m.created_at) ? ' • ' + bnFullDate(m.created_at) : '') + '</span><span class="hist-watch">Watch Now →</span></div>' +
                     '</div></div>';
             }
             function renderHistoryStrip() {
@@ -10886,6 +11034,7 @@ async def list_movies(page: int = 1, q: str = "", uid: int = 0, cat: str = "Home
             # ফাইল আনলক চেক (👑 VIP = সব আনলকড; 🔓 ২৪-ঘণ্টা নিয়ম)
             f["is_unlocked"] = True if _list_vip else (f["id"] in unlocked_ids)
     await attach_series_tags(movies)  # 🏷️ NEW/END ট্যাগ রেসপন্সেই এমবেড (অতিরিক্ত রিকোয়েস্ট নেই)
+    await attach_likes_to(movies)  # ❤️ লাইক-কাউন্ট — কার্ডে 👁 ভিউয়ের পাশে ❤️ ব্যাজ (BD Viral Box-এর মতো)
     return {"movies": movies, "total_pages": total_pages}
 
 @app.get("/api/random")
@@ -10934,6 +11083,7 @@ async def get_single_movie(movie_id: str, uid: int = 0):
         m["auto_new_first"] = _auto_new_first(m.pop("new_ep_at", None))  # 🎞 নতুন EP-তে ২৪ ঘণ্টার অটো-উল্টানো ফ্ল্যাগ
         for f in m["files"]: f["is_unlocked"] = True if _single_vip else (f["id"] in unlocked_ids)
         await attach_series_tags([m])  # 🏷️ NEW/END ট্যাগ এমবেড
+        await attach_likes_to([m])  # ❤️ ডিপ-লিঙ্ক কার্ডে লাইক-কাউন্ট
         return {"movie": m, "is_new": is_new}
     except Exception as e:
         return {"movie": None, "is_new": False}
@@ -11780,6 +11930,34 @@ async def web_details(movie_id: str, uid: int = 0):
                 for f in m["files"]: f["is_unlocked"] = True
             else:
                 for f in m["files"]: f["is_unlocked"] = f["id"] in unlocked_ids
+            # ⏳ প্রতি-ফাইল আনলক-মেয়াদ (BD Viral Box-স্টাইল কাউন্টডাউন টাইমার): আনলক হওয়ার সময় + ২৪ ঘণ্টা
+            # (👑 VIP-ে টাইমার নেই — সবসময় আনলকড; টাইমস্ট্যাম্প না পেলে টাইমার দেখাবে না)
+            _vip_now = bool(_udoc.get("vip_until") and _udoc.get("vip_until") > datetime.datetime.utcnow())
+            _ttl = datetime.timedelta(hours=UNLOCK_TTL_HOURS)
+            _uf_at = _udoc.get("unlocked_files_at") or {}
+            _um_at = _udoc.get("unlocked_movies_at") or {}
+            _uu_at = {}
+            try:
+                async for _uu in db.user_unlocks.find({"user_id": uid}, {"movie_id": 1, "unlocked_at": 1}):
+                    _uu_at[str(_uu.get("movie_id") or "")] = _uu.get("unlocked_at")
+            except Exception:
+                _uu_at = {}
+            _mexp = 0
+            if not _vip_now and movie_id in _am:
+                _ts = _um_at.get(str(movie_id)) or _uu_at.get(str(movie_id))
+                if _ts:
+                    try: _mexp = int((_ts + _ttl).timestamp() * 1000)
+                    except Exception: _mexp = 0
+            if _mexp:
+                for _f in m["files"]:
+                    if _f.get("is_unlocked"): _f["unlock_exp"] = _mexp
+            else:
+                for _f in m["files"]:
+                    if not _f.get("is_unlocked") or _vip_now: continue
+                    _ts = _uf_at.get(str(_f["id"])) or _uu_at.get(str(_f["id"]))
+                    if _ts:
+                        try: _f["unlock_exp"] = int((_ts + _ttl).timestamp() * 1000)
+                        except Exception: pass
         await attach_series_tags([m])  # 🏷️ NEW/END ট্যাগ এমবেড
         title = m["_id"]
         ldoc = await db.movie_likes.find_one({"key": title})
@@ -11868,11 +12046,22 @@ async def unlock_status(d: MovieActionModel):
         # ১-২ তে শুধু প্রতি-কোয়ালিটি কয়েন (ads_unlock সুইচ থাকলে ম্যানুয়াল নিয়ম ফাইনাল)
         qcount = await db.movies.count_documents({"title": m.get("title")})
         cq = int(await get_setting("coin_per_quality", 10))
+        # ⏳ সব-কোয়ালিটি আনলকের মেয়াদ (মুভি-পেজের কাউন্টডাউন টাইমার) — মেয়াদ শেষে আবার লক
+        _uexp = 0
+        if not is_vip and unlocked:
+            try:
+                _ts = (u.get("unlocked_movies_at") or {}).get(str(d.movie_id))
+                if _ts is None:
+                    async for _uu in db.user_unlocks.find({"user_id": wuid, "movie_id": str(d.movie_id)}, {"unlocked_at": 1}):
+                        _ts = _uu.get("unlocked_at"); break
+                if _ts: _uexp = int((_ts + datetime.timedelta(hours=UNLOCK_TTL_HOURS)).timestamp() * 1000)
+            except Exception: _uexp = 0
         return {"ok": True, "unlocked": unlocked or is_vip, "vip": is_vip,
                 "n": int(aw.get("n", 0) or 0), "target": target,
                 "coins": u.get("coins", 0), "price": UNLOCK_COINS_PRICE,
                 "qcount": max(1, qcount), "all_price": cq * max(1, qcount),
-                "ads_allowed": _ads_allowed_for(m, qcount), "title": m.get("title", "")}
+                "ads_allowed": _ads_allowed_for(m, qcount), "title": m.get("title", ""),
+                "unlock_exp": _uexp}
     except Exception as e:
         print(f"unlock status error: {e}")
         return {"ok": False}
@@ -12761,6 +12950,7 @@ async def get_today_movies():
         for m in movies:
             m["is_adult"] = is_adult_movie(m)
             m["files"] = sort_series_files(m["files"])
+        await attach_likes_to(movies)  # ❤️ আজকের আপলোড স্ট্রিপেও লাইক-ব্যাজ
         return JSONResponse(content=jsonable_encoder(movies), headers={"X-Total-Count": str(total_today)})
     except Exception:
         return []
@@ -12808,6 +12998,7 @@ async def web_get_history(uid: int):
                 m["unlocked"] = bool(_unl_ids and any(str(f.get("id")) in _unl_ids for f in (m.get("files") or [])))
             except Exception:
                 m["unlocked"] = False
+        await attach_likes_to(movies)  # ❤️ হিস্ট্রি-কার্ডে লাইক-ব্যাজ
         return movies
     except Exception:
         return []
@@ -13356,13 +13547,43 @@ async def notify_alert_users(title, movie_id=None):
         return 0
 
 async def init_bot_commands():
-    """📋 ইউজার-কমান্ড মেনু (মালিকের ৯ম রাউন্ড, স্ক্রিনশট-৩): বটের মেনু-বাটনে ইউজার-কমান্ড দেখাবে —
-    /start + /refer (রেফার-প্যানেল)। অ্যাডমিন-কমান্ড ইচ্ছা করে বাদ — ইউজাররা দেখবে না; তালিকা পরে বাড়ানো যাবে।"""
+    """📋 ইউজার-কমান্ড মেনু (মালিকের নতুন নির্দেশ): বটের মেনু-বাটনে সব কমান্ড দেখাবে —
+    /start + /refer সবার আগে, তারপর বাকি সব কমান্ড (পাশে বাংলায় কাজ লেখা)।
+    ⚠️ এই লিস্টটা BotFather (/setcommands)-এ পেস্ট করার লিস্টের সাথে হুবহু মিলে — এভাবেই
+    বট প্রতি রিস্টার্টে মেনু রি-সেট করে, তাই BotFather-এ কী বসালেন না কেন মুছে যাবে না।
+    🛡️ অ্যাডমিন-কমান্ডগুলো মেনুতে দেখা গেলেও শুধু অ্যাডমিন চালাতে পারবে — সাধারণ ইউজার লিখলে হ্যান্ডলার নিঃশব্দে ইগনোর করে।"""
     await bot.set_my_commands([
-        types.BotCommand(command="start", description="🚀 বট চালু করুন"),
-        types.BotCommand(command="refer", description="👥 রেফার লিঙ্ক — কয়েন জিতুন"),
+        types.BotCommand(command="start", description="🚀 বট চালু করুন — মুভি সার্চ ও ডাউনলোড"),
+        types.BotCommand(command="refer", description="👥 রেফার লিঙ্ক কপি করুন — বন্ধু নিয়ে কয়েন জিতুন"),
+        types.BotCommand(command="stats", description="📊 মোট ইউজার, VIP ইউজার ও মুভির সংখ্যা দেখুন"),
+        types.BotCommand(command="ban", description="🚫 ইউজার ব্যান করুন — লিখুন /ban USER_ID"),
+        types.BotCommand(command="unban", description="✅ ব্যান করা ইউজার ছাড়ুন — লিখুন /unban USER_ID"),
+        types.BotCommand(command="cancel", description="❌ চলমান যেকোনো প্রসেস বাতিল করুন"),
+        types.BotCommand(command="skip", description="⏭️ আপলোডের পোস্টার-ধাপ ছেড়ে এগিয়ে যান"),
+        types.BotCommand(command="delmovie", description="🗑️ মুভির নাম লিখে মুভি ডিলিট করুন — /delmovie নাম"),
+        types.BotCommand(command="addvip", description="💎 ইউজারকে ভিআইপি দিন — /addvip USER_ID দিন"),
+        types.BotCommand(command="addupcoming", description="🌟 আপকামিং মুভি যোগ করুন (পোস্টার → নাম → তারিখ)"),
+        types.BotCommand(command="newphoto", description="📸 ছবি পাঠিয়ে পোস্টার File ID বানিয়ে নিন"),
+        types.BotCommand(command="qualitychange", description="🔧 ভুল ফাইল রিপ্লেস — টাইটেল দিন → ফাইল দিন → কোড নিন"),
+        types.BotCommand(command="settag", description="🏷️ সিরিজে NEW/END ট্যাগ বসান — /settag সিরিজের নাম"),
+        types.BotCommand(command="protect", description="🔒 ফরোয়ার্ড প্রোটেকশন চালু/বন্ধ করুন"),
+        types.BotCommand(command="settime", description="⏰ মুভি অটো-ডিলিট টাইম সেট করুন — /settime 60"),
+        types.BotCommand(command="setadcount", description="🎯 প্রতি আনলকে কতগুলো অ্যাড দেখাবে — /setadcount 2"),
+        types.BotCommand(command="addlink", description="🔗 সাধারণ অ্যাড ডাইরেক্ট লিঙ্ক যোগ করুন — /addlink url"),
+        types.BotCommand(command="addadultlink", description="🔞 ১৮+ অ্যাড ডাইরেক্ট লিঙ্ক যোগ করুন — /addadultlink url"),
+        types.BotCommand(command="dellink", description="🗑️ অ্যাড জোনের লিঙ্ক ডিলিট করুন — /dellink url"),
+        types.BotCommand(command="ads", description="💰 সব অ্যাড সেটিংস ও লিঙ্ক লিস্ট দেখুন"),
+        types.BotCommand(command="setadwait", description="⏱️ ডাউনলোড গেটের অপেক্ষার সেকেন্ড — /setadwait 10"),
+        types.BotCommand(command="setwatchwait", description="🎬 Watch Now গেটের অপেক্ষার সেকেন্ড — /setwatchwait 5"),
+        types.BotCommand(command="setbcastdel", description="📢 ব্রডকাস্ট অটো-ডিলিট ঘণ্টা — /setbcastdel 72"),
+        types.BotCommand(command="settg", description="📣 টেলিগ্রাম চ্যানেল লিঙ্ক সেট করুন — /settg url"),
+        types.BotCommand(command="setlogchannel", description="📺 লগ চ্যানেল সেট করুন — ফরোয়ার্ডে রিপ্লাই দিন"),
+        types.BotCommand(command="testlog", description="🧪 লগ চ্যানেলে টেস্ট পোস্ট দিয়ে চেক করুন"),
+        types.BotCommand(command="setseriespage", description="📄 সিরিজে প্রতি পেজে কত এপিসোড — /setseriespage 10"),
+        types.BotCommand(command="setcontact", description="🎧 অ্যাপের হেল্প-বাটনের ইউজারনেম — /setcontact @user"),
+        types.BotCommand(command="contactinfo", description="🎧 বর্তমান অ্যাডমিন কন্টাক্ট দেখুন"),
     ])
-    print("✅ ইউজার-কমান্ড মেনু সেট হয়েছে (/start, /refer)")
+    print("✅ ইউজার-কমান্ড মেনু সেট হয়েছে (start + refer + সব অ্যাডমিন কমান্ড)")
 
 # ==========================================
 # 11. Main Application Startup
@@ -13370,7 +13591,7 @@ async def init_bot_commands():
 async def start():
     # 🛡️ বুট ক্র্যাশ-প্রুফ: ডাটাবেজ/কনফিগ লোডে কোনো ভুল হলেও বট মরবে না — লগে কারণ দেখাবে,
     # বট উঠে যাবে আর /start সহ সব কমান্ড কাজ করবে (আগে এই ধাপে এরর হলে পুরো বট বন্ধ হয়ে যেত)
-    for _name, _coro in (("db-init", init_db()), ("admins", load_admins()), ("banned", load_banned_users()), ("ads-seed", seed_default_ads()), ("log-channel", load_log_channel()), ("cmd-menu", init_bot_commands())):
+    for _name, _coro in (("db-init", init_db()), ("admins", load_admins()), ("banned", load_banned_users()), ("ads-seed", seed_default_ads()), ("log-channel", load_log_channel()), ("cmd-menu", init_bot_commands()), ("likes-backfill", backfill_movie_likes())):
         try: await _coro
         except Exception as e: print(f"⚠️ Startup step '{_name}' failed — বট তবুও চলবে: {e}")
     port = int(os.getenv("PORT", 8000))
