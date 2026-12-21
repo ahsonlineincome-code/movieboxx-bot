@@ -1819,15 +1819,23 @@ async def list_ads_cmd(m: types.Message):
     ww_cfg = await db.settings.find_one({"id": "watch_wait"}); watch_wait = ww_cfg.get("value", 5) if ww_cfg else 5
     bd_cfg = await db.settings.find_one({"id": "bcast_del"}); bdel = bd_cfg.get("value", 72) if bd_cfg else 72
     bdel_text = "অফ (কখনো ডিলিট হবে না)" if bdel == 0 else f"{bdel} ঘণ্টা"
+    # 🆕 ৩০শ রাউন্ড (মালিকের সুইচ): /ads-এই সব ON/OFF সুইচের বর্তমান অবস্থা দেখা যাবে
+    _wg = await get_setting("watch_gate_enabled", True)
+    _mt = await monetag_get_cfg()
+    _on_t = "✅ ON" ; _off_t = "🚫 OFF"
     text = (f"💰 <b>বর্তমান অ্যাড সেটিংস</b>\n\n"
-            f"🔗 সাধারণ ডাইরেক্ট লিংক: <b>{len(links)}</b>টি\n"
-            f"🔴 ১৮+ ডাইরেক্ট লিংক: <b>{len(alinks)}</b>টি\n"
+            f"🔗 সাধারণ ডায়রেক্ট লিংক: <b>{len(links)}</b>টি\n"
+            f"🔴 ১৮+ ডায়রেক্ট লিংক: <b>{len(alinks)}</b>টি\n"
             f"🎲 র‍্যান্ডম সিস্টেম চালু: প্রতিবার ক্লিকে পুল থেকে র‍্যান্ডম লিংক — সেইম লিংক পরপর দুইবার যায় না\n"
             f"🎯 প্রতি আনলকে অ্যাড সংখ্যা: <b>{ad_count}</b>টি\n"
             f"⏱️ ডাউনলোড গেটে অপেক্ষার সময়: <b>{ad_wait} সেকেন্ড</b>\n"
             f"🎬 Watch Now গেটে অপেক্ষার সময়: <b>{watch_wait} সেকেন্ড</b>\n"
+            f"🎬 Watch Now গেট: <b>{_on_t if _wg else _off_t}</b> (/watchgate on|off)\n"
+            f"📺 মনিটেক মিনি-অ্যাড: <b>{_on_t if _mt.get('sw_monetag', True) else _off_t}</b> (/swmonetag on|off)\n"
+            f"🎯 TADS (টিএস) মিনি-অ্যাড নরমাল: <b>{_on_t if _mt.get('sw_tads', True) else _off_t}</b> (/swtads on|off)\n"
+            f"🎯 TADS (টিএস) মিনি-অ্যাড ১৮+: <b>{_on_t if _mt.get('sw_tads_adult', True) else _off_t}</b> (/swtadsadult on|off)\n"
             f"📢 ব্রডকাস্ট অটো-ডিলিট: <b>{bdel_text}</b>\n\n"
-            f"<i>কমান্ড: /addlink, /dellink, /addadultlink, /setadcount, /setadwait, /setwatchwait, /setbcastdel</i>\n\n"
+            f"<i>কমান্ড: /addlink, /dellink, /addadultlink, /setadcount, /setadwait, /setwatchwait, /watchgate, /swmonetag, /swtads, /swtadsadult, /setbcastdel</i>\n\n"
             f"<i>💡 টিপস: ব্যানার ইম্প্রেশন এখন শুধু ইউজারের চোখে আসা ব্যানারেরই গোনা হয় — লুকানো মোডালের "
             f"মৃত ইম্প্রেশন আর অদেখা ফিড-ব্যানার লোড বন্ধ করা হয়েছে। ইম্প্রেশন কমে গেলেও প্রতি ইম্প্রেশনের ভ্যালু বাড়বে, "
             f"তাই মোট CPM ওঠার কথা। আর ডাইরেক্ট লিংক র‍্যান্ডমলি ঘুরিয়ে দেওয়া ঠিকই আছে — এতে CPM পড়ে না।</i>")
@@ -1859,6 +1867,49 @@ async def set_watch_wait(m: types.Message):
         await db.settings.update_one({"id": "watch_wait"}, {"$set": {"value": sec}}, upsert=True)
         await m.answer(f"✅ Watch Now গেটের অপেক্ষার সময় <b>{sec} সেকেন্ড</b> এ সেট হয়েছে। এখন ব্রডকাস্ট/লগ-চ্যানেল পোস্টের Watch Now গেটে ইউজারকে অ্যাড পেজে অন্তত <b>{sec} সেকেন্ড</b> থাকতে হবে — টাইমার শেষ হলেই অ্যাড পেজে থাকা অবস্থায় ফোন একবার ভাইব্রেট করবে (ফিরে এসে/ফাইল দেওয়ার সময় আর কাঁপবে না)। (ডাউনলোড গেট আগের মতোই — /setadwait)", parse_mode="HTML")
     except: await m.answer("⚠️ /setwatchwait 5 (সেকেন্ড লিখুন, সর্বনিন্ম ৫)", parse_mode="HTML")
+
+# 🆕 ৩০শ রাউন্ড (মালিকের সুইচ): প্যানেলের সব নতুন ON/OFF সুইচ বট-কমান্ড থেকেও বদলানো যাবে
+def _sw_arg_on(m: types.Message) -> bool:
+    """কমান্ডের আর্গুমেন্ট পড়া: 'off/0/no/false' ছাড়া সব কিছু = ON (কিছু না লিখলেও ON)"""
+    try: arg = m.text.split()[-1].strip().lower()
+    except Exception: arg = ""
+    return arg not in ("off", "0", "no", "false")
+
+@dp.message(Command("watchgate"))
+async def watch_gate_cmd(m: types.Message):
+    """🎬 মালিকের সুইচ: Watch Now গেট ON/OFF। ON (ডিফল্ট) = নরমাল প্রসেস — Watch Now ক্লিকে
+    অ্যাড-পেজ (বর্তমান টাইমার) → শেষ হলে মুভি-পোস্টার। OFF = অ্যাড-পেজ বাদ — ক্লিকেই সরাসরি পোস্টার।"""
+    if m.from_user.id not in admin_cache: return
+    on = _sw_arg_on(m)
+    await db.settings.update_one({"id": "watch_gate_enabled"}, {"$set": {"value": on}}, upsert=True)
+    await m.answer(("🎬 <b>Watch Now গেট চালু (ON)</b> — নরমাল প্রসেস: Watch Now ক্লিকে অ্যাড-পেজ (বর্তমান টাইমার) → শেষ হলে মুভি-পোস্টার।" if on else "🚫 <b>Watch Now গেট বন্ধ (OFF)</b> — ৫ সেকেন্ডের অ্যাড-পেজ দেখানো হবে না; ইউজার Watch Now ক্লিক করলেই সরাসরি মুভি-পোস্টারে চলে যাবে।") + "\n<i>(প্যানেল: গেট সেটিংস → Watch Now গেট চালু সুইচ)</i>", parse_mode="HTML")
+
+@dp.message(Command("swmonetag"))
+async def sw_monetag_cmd(m: types.Message):
+    """📺 মালিকের সুইচ: মনিটেক মিনি-অ্যাড (SDK জোন + মনিটেক ডায়রেক্ট লিঙ্ক) ON/OFF —
+    OFF হলে মনিটেকের কোনো মিনি-অ্যাড আর চলবে না; TADS/অন্য নেটওয়ার্ক নিজের সুইচ মেনে চলবে।"""
+    if m.from_user.id not in admin_cache: return
+    on = _sw_arg_on(m)
+    await db.settings.update_one({"id": "monetag_ads"}, {"$set": {"sw_monetag": on}}, upsert=True)
+    await m.answer(("📺 <b>মনিটেক মিনি-অ্যাড চালু (ON)</b> — SDK জোন + মনিটেক ডায়রেক্ট লিঙ্ক রোটেশনে চলবে।" if on else "🚫 <b>মনিটেক মিনি-অ্যাড বন্ধ (OFF)</b> — মনিটেকের কোনো মিনি-অ্যাড আর চলবে না; TADS/অন্য নেটওয়ার্ক নিজের সুইচ মেনে চলবে।") + "\n<i>(প্যানেল: অ্যাডস ম্যানেজার → মনিটেক মিনি-অ্যাড চালু সুইচ)</i>", parse_mode="HTML")
+
+@dp.message(Command("swtads"))
+async def sw_tads_cmd(m: types.Message):
+    """🎯 মালিকের সুইচ: TADS (টিএস) মিনি-অ্যাড নরমাল মুভির জন্য ON/OFF — OFF হলে নরমাল মুভিতে
+    TADS আর চলবে না (মনিটেক চালু থাকলে নরমাল মুভিতে মনিটেকই চলবে)।"""
+    if m.from_user.id not in admin_cache: return
+    on = _sw_arg_on(m)
+    await db.settings.update_one({"id": "monetag_ads"}, {"$set": {"sw_tads": on}}, upsert=True)
+    await m.answer(("🎯 <b>TADS মিনি-অ্যাড চালু (ON) — নরমাল</b> — নরমাল মুভিতে TADS widget চলবে।" if on else "🚫 <b>TADS মিনি-অ্যাড বন্ধ (OFF) — নরমাল</b> — নরমাল মুভিতে TADS আর চলবে না (মনিটেক চালু থাকলে মনিটেকই চলবে); ১৮+ মুভির TADS আলাদা সুইচে (/swtadsadult)।") + "\n<i>(প্যানেল: অ্যাডস ম্যানেজার → TADS মিনি-অ্যাড চালু (নরমাল) সুইচ)</i>", parse_mode="HTML")
+
+@dp.message(Command("swtadsadult"))
+async def sw_tads_adult_cmd(m: types.Message):
+    """🎯 মালিকের সুইচ: TADS (টিএস) মিনি-অ্যাড ১৮+ মুভির জন্য ON/OFF — OFF হলে ১৮+ মুভিতে
+    TADS আর চলবে না (অন্য নেটওয়ার্ক নিজের সুইচ মেনে চলবে; সবগুলো অফ = মিনি-অ্যাড সম্পূর্ণ বন্ধ)।"""
+    if m.from_user.id not in admin_cache: return
+    on = _sw_arg_on(m)
+    await db.settings.update_one({"id": "monetag_ads"}, {"$set": {"sw_tads_adult": on}}, upsert=True)
+    await m.answer(("🎯 <b>TADS মিনি-অ্যাড চালু (ON) — ১৮+</b> — ১৮+ মুভিতে Adult Placement widget চলবে।" if on else "🚫 <b>TADS মিনি-অ্যাড বন্ধ (OFF) — ১৮+</b> — ১৮+ মুভিতে TADS আর চলবে না; নরমাল মুভির TADS আলাদা সুইচে (/swtads)।") + "\n<i>(প্যানেল: অ্যাডস ম্যানেজার → TADS মিনি-অ্যাড চালু (১৮+) সুইচ)</i>", parse_mode="HTML")
 
 @dp.message(Command("setbcastdel"))
 async def set_bcast_del(m: types.Message):
@@ -3993,6 +4044,15 @@ async def admin_panel_ui(request: Request, auth: bool = Depends(verify_admin)):
                             <div style="flex:1;"><b style="font-size:14px;">🔁 নতুন অ্যাড-ফ্লো (মালিকের কন্ট্রোল)</b><div class="sub"><b style="color:#D946EF;">ON</b> = ডাইরেক্ট-লিঙ্ক থেকে ব্যাক আসার সাথে সাথে টেলিগ্রাম-মিনি অ্যাড চলবে (স্ক্রিপ্ট-পুল থেকে র‍্যান্ডম), ইউজার <b>ক্লোজ (✕)</b> করলেই ফাইল পাবে; আর মিনি-অ্যাড (মনিটেক/SDK) চলে শেষ হলেও <b>পরের মিনি-অ্যাড-স্ক্রিপ্ট</b> (যেমন tads) চলবে, তারপর ফাইল। <b style="color:#94A3B8;">OFF</b> = আগের নরমাল প্রসেস — ডাইরেক্ট-লিঙ্ক থেকে ফিরলেই সরাসরি ফাইল, অতিরিক্ত অ্যাড নেই</div></div>
                             <label class="switch" style="align-self:center;"><input type="checkbox" id="miniFlowToggle" onchange="saveMiniFlow(this.checked)"><span class="slider"></span></label>
                         </div>
+                        <!-- 🆕 ৩০শ রাউন্ড (মালিকের সুইচ): প্রতি নেটওয়ার্কের আলাদা ON/OFF — যেটা অফ করা হবে শুধু ওটাই আর চলবে না -->
+                        <div class="row" style="margin-top:10px; align-items:center; border:1px solid rgba(74,222,128,.35); border-radius:12px; padding:10px 12px; background:rgba(74,222,128,.07);">
+                            <div style="flex:1;"><b style="font-size:14px;">📺 মনিটেক মিনি-অ্যাড চালু</b><div class="sub">মনিটেক SDK জোন + মনিটেক ডায়রেক্ট লিঙ্ক — সুইচ <b>OFF</b> করলে মনিটেকের কোনো মিনি-অ্যাড আর চলবে না; TADS/অন্য নেটওয়ার্ক নিজের সুইচ মেনে চলবে</div></div>
+                            <label class="switch" style="align-self:center;"><input type="checkbox" id="swMonetagToggle" checked onchange="saveSwMonetag(this.checked)"><span class="slider"></span></label>
+                        </div>
+                        <div class="row" style="margin-top:10px; align-items:center; border:1px solid rgba(56,189,248,.35); border-radius:12px; padding:10px 12px; background:rgba(56,189,248,.07);">
+                            <div style="flex:1;"><b style="font-size:14px;">🎯 TADS (টিএস) মিনি-অ্যাড চালু — নরমাল</b><div class="sub">নরমাল মুভির TADS widget (Placement ID) — সুইচ <b>OFF</b> করলে নরমাল মুভিতে TADS আর চলবে না (মনিটেক চালু থাকলে মনিটেকই চলবে)</div></div>
+                            <label class="switch" style="align-self:center;"><input type="checkbox" id="swTadsToggle" checked onchange="saveSwTads(this.checked)"><span class="slider"></span></label>
+                        </div>
                         <!-- 🆕 TADS Widget placement ID — tads.ads.init({placement}) দিয়ে নেটিভ fullscreen-অ্যাড চালাতে লাগে -->
                         <div class="row" style="margin-top:10px; align-items:center; border:1px solid rgba(56,189,248,.35); border-radius:12px; padding:10px 12px; background:rgba(56,189,248,.07);">
                             <div style="flex:1; min-width:200px;"><b style="font-size:14px;">🎯 TADS Placement (নরমাল মুভি) ID</b><div class="sub">নরমাল মুভির widget-এর আইডি (যেমন: Movie Box → #14015) — নরমাল মুভির অ্যাডে এই widget চলবে; ১৮+ মুভির জন্য পাশের কার্ডের Adult ID ব্যবহার হবে</div></div>
@@ -4021,6 +4081,11 @@ async def admin_panel_ui(request: Request, auth: bool = Depends(verify_admin)):
                             <div style="flex:1; min-width:200px;"><b style="font-size:14px;">🎯 TADS Placement (১৮+ অ্যাডাল্ট) ID</b><div class="sub">অ্যাডাল্ট widget-এর আইডি (যেমন: Movie Box Adult → #14016) — ১৮+ মুভির অ্যাডে এই widget চলবে; নরমাল মুভি উপরের কার্ডের ID ব্যবহার করবে</div></div>
                             <input type="text" id="tadsPlacementAdultInp" placeholder="যেমন: 14016" style="width:110px; flex:0 0 auto; text-align:center;">
                             <button class="btn btn-grad" onclick="saveTadsPlacementAdult()"><i class="fa-solid fa-floppy-disk"></i> সেভ</button>
+                        </div>
+                        <!-- 🆕 ৩০শ রাউন্ড (মালিকের সুইচ): ১৮+ মুভির TADS আলাদা ON/OFF -->
+                        <div class="row" style="margin-top:10px; align-items:center; border:1px solid rgba(255,93,122,.35); border-radius:12px; padding:10px 12px; background:rgba(255,93,122,.07);">
+                            <div style="flex:1;"><b style="font-size:14px;">🎯 TADS (টিএস) মিনি-অ্যাড চালু — ১৮+</b><div class="sub">১৮+ মুভির TADS widget (Adult Placement ID) — সুইচ <b>OFF</b> করলে ১৮+ মুভিতে TADS আর চলবে না; তিনটা সুইচই অফ করলে মিনি-অ্যাড সম্পূর্ণ বন্ধ</div></div>
+                            <label class="switch" style="align-self:center;"><input type="checkbox" id="swTadsAdultToggle" checked onchange="saveSwTadsAdult(this.checked)"><span class="slider"></span></label>
                         </div>
                         <div class="row" style="margin-top:12px;">
                             <input type="text" id="monetagCodeAdultInp" placeholder="১৮+ মিনি অ্যাড-স্ক্রিপ্ট — **পুরো <script ...> ট্যাগটা** পেস্ট করুন (শুধু ১৮+ মুভিতে চলবে; head-এ টপ-লেভেল লোড হয়)" style="flex:1; min-width:220px;">
@@ -4086,6 +4151,11 @@ async def admin_panel_ui(request: Request, auth: bool = Depends(verify_admin)):
                             <div class="range-val" id="watchWaitVal">5s</div>
                         </div>
                         <div class="sub" style="margin-top:8px;">লগ-চ্যানেল/ব্রডকাস্ট পোস্টের <b>Watch Now</b> গেটে (ফাইলটি প্রস্তুত! → Watch Now) কত সেকেন্ড থাকতে হবে (৫–৬০)। ডিফল্ট ৫ সেকেন্ড — ডাউনলোড গেটের থেকে সম্পূর্ণ আলাদা, যেটাকে ইচ্ছা মতো ৫→১০ করা যাবে।</div>
+                        <!-- 🆕 ৩০শ রাউন্ড (মালিকের সুইচ): Watch Now গেট ON/OFF — সুইচ মালিকের হাতে -->
+                        <div class="row" style="margin-top:12px; align-items:center; border:1px solid rgba(74,222,128,.35); border-radius:12px; padding:10px 12px; background:rgba(74,222,128,.07);">
+                            <div style="flex:1;"><b style="font-size:14px;">🎬 Watch Now গেট চালু (ON/OFF)</b><div class="sub"><b style="color:#4ADE80;">ON</b> (বর্তমানে) = নরমাল প্রসেস — Watch Now ক্লিকে অ্যাড-পেজ (উপরের টাইমার) → শেষ হলে মুভি-পোস্টার। <b style="color:#94A3B8;">OFF</b> = ৫ সেকেন্ডের অ্যাড-পেজ দেখানো হবে না — ইউজার Watch Now ক্লিক করলেই সরাসরি মুভি-পোস্টারে চলে যাবে (ডাউনলোড গেট অপরিবর্তিত)</div></div>
+                            <label class="switch" style="align-self:center;"><input type="checkbox" id="watchGateToggle" checked onchange="saveWatchGate(this.checked)"><span class="slider"></span></label>
+                        </div>
                     </div>
                     <div class="card">
                         <h3><i class="fa-solid fa-layer-group" style="color:var(--ok)"></i> অ্যাড রাউন্ড (প্রতি ফাইলে)</h3>
@@ -4702,6 +4772,8 @@ async def admin_panel_ui(request: Request, auth: bool = Depends(verify_admin)):
                 // 🆕 ১১শ রাউন্ড: দুই গেটের সুইচ + কয়েন-সেটিং + মনিটেক-পুল
                 document.getElementById('monetagToggle').checked = !!(d.monetag && d.monetag.enabled);
                 document.getElementById('directGateToggle').checked = d.direct_ads_enabled !== false;
+                // 🆕 ৩০শ রাউন্ড (মালিকের সুইচ): Watch Now গেট ON/OFF
+                document.getElementById('watchGateToggle').checked = d.watch_gate_enabled !== false;
                 document.getElementById('coinPerQualityInp').value = d.coin_per_quality || 10;
                 document.getElementById('adcoinRewardInp').value = d.adcoin_reward || 5;
                 document.getElementById('adcoinDailyInp').value = d.adcoin_daily || 3;
@@ -4840,6 +4912,13 @@ async def admin_panel_ui(request: Request, auth: bool = Depends(verify_admin)):
                     const d = await res.json(); if (d.ok) showToast('✅ গেট সেটিংস সেভ হয়েছে — এখনই সব ইউজারের জন্য চালু', true); else showToast('❌ ব্যর্থ', false);
                 } catch(e) { showToast('❌ এরর', false); } }
 
+            /* 🆕 ৩০শ রাউন্ড (মালিকের সুইচ): Watch Now গেট ON/OFF —
+               ON = নরমাল প্রসেস (অ্যাড-পেজ → পোস্টার); OFF = Watch Now ক্লিকেই সরাসরি পোস্টার */
+            async function saveWatchGate(on) { try {
+                const res = await fetch('/api/admin/config', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({watch_gate_enabled: !!on}) });
+                const d = await res.json(); if (d.ok) showToast(on ? '🎬 Watch Now গেট চালু — নরমাল প্রসেস (অ্যাড-পেজ → পোস্টার)' : '🚫 Watch Now গেট বন্ধ — Watch Now ক্লিকেই সরাসরি মুভি-পোস্টার', true); else showToast('❌ ব্যর্থ', false);
+            } catch(e) { showToast('❌ এরর', false); } }
+
             /* ═══ 🆕 ১১শ রাউন্ড: মনিটেক-ম্যানেজার + ডাইরেক্ট-গেট সুইচ + কয়েন-সেটিং + লাইভ-স্ট্যাট ═══ */
             function _escAdmin(s) { return String(s == null ? '' : s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
             async function fetchMonetag() { try {
@@ -4851,6 +4930,10 @@ async def admin_panel_ui(request: Request, auth: bool = Depends(verify_admin)):
                 if (_asw) _asw.checked = (d.adult_open_mode !== 'external');  /* ON = auto (মিনি-ব্রাউজার সিস্টেমে), OFF = external */
                 /* 🆕 নতুন অ্যাড-ফ্লো টগল — ডাইরেক্ট-লিঙ্ক থেকে ফিরলে টেলিগ্রাম-মিনি অ্যাড → ক্লোজে ফাইল */
                 const _mf = document.getElementById('miniFlowToggle'); if (_mf) _mf.checked = !!d.mini_flow;
+                /* 🆕 ৩০শ রাউন্ড: প্রতি নেটওয়ার্কের আলাদা ON/OFF সুইচ-স্টেট */
+                const _swm = document.getElementById('swMonetagToggle'); if (_swm) _swm.checked = d.sw_monetag !== false;
+                const _swt = document.getElementById('swTadsToggle'); if (_swt) _swt.checked = d.sw_tads !== false;
+                const _swta = document.getElementById('swTadsAdultToggle'); if (_swta) _swta.checked = d.sw_tads_adult !== false;
                 /* 🆕 TADS Placement (Widget) ID — ইনপুটে বসিয়ে দাও */
                 const _tp = document.getElementById('tadsPlacementInp'); if (_tp && !_tp.value) _tp.value = String(d.tads_placement || '');
                 /* 🆕 ২৯শ রাউন্ড: ১৮+ অ্যাডাল্ট TADS Placement ID — অ্যাডাল্ট কার্ডের ইনপুটে বসাও */
@@ -4891,6 +4974,10 @@ async def admin_panel_ui(request: Request, auth: bool = Depends(verify_admin)):
             function saveMonetagToggle(on) { monetagPost({action: 'toggle', enabled: on}, on ? '📺 টেলিগ্রাম মিনি গেট চালু' : '🚫 টেলিগ্রাম মিনি গেট বন্ধ'); }
             /* 🆕 নতুন অ্যাড-ফ্লো সুইচ: ON = ডাইরেক্ট-লিঙ্ক থেকে ফিরলে মিনি-অ্যাড → ক্লোজে ফাইল; OFF = আগের নরমাল প্রসেস */
             function saveMiniFlow(on) { monetagPost({action: 'set_mini_flow', enabled: on}, on ? '🔁 নতুন অ্যাড-ফ্লো চালু — ডাইরেক্ট-লিঙ্ক থেকে ফিরলে টেলিগ্রাম-মিনি অ্যাড চলবে, ক্লোজ করলে ফাইল' : '🔗 নতুন অ্যাড-ফ্লো বন্ধ — আগের নরমাল প্রসেসে চলবে'); }
+            /* 🆕 ৩০শ রাউন্ড (মালিকের সুইচ): প্রতি নেটওয়ার্কের আলাদা ON/OFF — মনিটেক / TADS-নরমাল / TADS-১৮+ */
+            function saveSwMonetag(on) { monetagPost({action: 'set_sw_monetag', enabled: on}, on ? '📺 মনিটেক মিনি-অ্যাড চালু' : '🚫 মনিটেক মিনি-অ্যাড বন্ধ — মনিটেকের অ্যাড আর চলবে না'); }
+            function saveSwTads(on) { monetagPost({action: 'set_sw_tads', enabled: on}, on ? '🎯 TADS মিনি-অ্যাড (নরমাল) চালু' : '🚫 TADS মিনি-অ্যাড (নরমাল) বন্ধ — নরমাল মুভিতে TADS আর চলবে না'); }
+            function saveSwTadsAdult(on) { monetagPost({action: 'set_sw_tads_adult', enabled: on}, on ? '🎯 TADS মিনি-অ্যাড (১৮+) চালু' : '🚫 TADS মিনি-অ্যাড (১৮+) বন্ধ — ১৮+ মুভিতে TADS আর চলবে না'); }
             async function addMonetagCode() { const i = document.getElementById('monetagCodeInp'); const v = (i.value || '').trim(); if (!v) { showToast('স্ক্রিপ্ট লিখুন', false); return; } await monetagPost({action: 'add_code', value: v}, '✅ টেলিগ্রাম মিনি স্ক্রিপ্ট যোগ হয়েছে'); i.value = ''; }
             async function addMonetagLink() { const i = document.getElementById('monetagLinkInp'); const v = (i.value || '').trim(); if (!v) { showToast('লিঙ্ক লিখুন', false); return; } await monetagPost({action: 'add_link', value: v}, '✅ মনিটেক ডাইরেক্ট লিঙ্ক যোগ হয়েছে'); i.value = ''; }
             async function delMonetagEntry(btn) { const v = btn.getAttribute('data-v'); if (!confirm('এই এন্ট্রি মুছে ফেলবেন?')) return; await monetagPost({action: 'del', value: v}, '🗑️ মুছে ফেলা হয়েছে'); }
@@ -6252,27 +6339,39 @@ async def web_ui(request: Request):
     # এখন: স্ক্রিপ্টগুলো সার্ভার থেকেই HTML-এর head-এ বসে যায় + পুল/সুইচ/placement একটা
     # MINI_ADS_SRV JS-কনফিগ হিসেবে পেজের সাথেই চলে আসে — fetch-ফেল হলেও সিস্টেম চলবে।
     _mini_head = ""
-    _mini_cfg_js = json.dumps({"mini_flow": False, "tads_placement": "", "tads_placement_adult": "", "pool": [], "adult_pool": []})
+    _mini_cfg_js = json.dumps({"mini_flow": False, "tads_placement": "", "tads_placement_adult": "",
+                               "enabled": False, "sw_monetag": True, "sw_tads": True, "sw_tads_adult": True,
+                               "pool": [], "adult_pool": []})
     try:
         _mtcfg = await monetag_get_cfg()
         # 🆕 ২৯শ রাউন্ড: দুই আলাদা পুল — entries (নরমাল মুভি) + adult_entries (১৮+ মুভি)।
         # স্ক্রিপ্ট-ট্যাগ দুই পুলেরই head-এ বসে (SDK একবারই লোড হয় — একই ট্যাগ ডুপ্লিকেট হয় না);
         # কোন পুল চলবে সেটা রানটাইমে মুভি নরমাল না ১৮+ সেটাই ঠিক করে, TADS placement-ও সেই মতো।
-        def _classify_pool(_entries, _seen):
+        def _classify_pool(_entries, _seen, _adult=False):
+            # 🆕 ৩০শ রাউন্ড (মালিকের সুইচ): প্রতি নেটওয়ার্কের আলাদা ON/OFF — মনিটেক / TADS-নরমাল / TADS-১৮+।
+            # OFF নেটওয়ার্কের এন্ট্রি মিনি-অ্যাপের প্লে-পুলেই যাবে না (head-স্ক্রিপ্ট তবু লোড থাকে —
+            # TADS-এর "signed open" গোনা চালু থাকে, শুধু অ্যাড-প্লে হয় না)। সব অফ = মিনি-অ্যাড কিছুই চলবে না।
+            _sm = bool(_mtcfg.get("sw_monetag", True))
+            _st = bool(_mtcfg.get("sw_tads_adult", True)) if _adult else bool(_mtcfg.get("sw_tads", True))
             _out = []
             for _e in (_entries or []):
                 if _e.get("type") != "code": continue
                 _tag = (_monetag_script_tag(_e.get("value") or "") or "").strip()
                 if not _tag or "<script" not in _tag.lower(): continue
                 if _tag.lower() in _seen: continue  # এই পুলের ভেতরে ডুপ্লিকেট এন্ট্রি বাদ
-                _seen.add(_tag.lower())
+                _tl = _tag.lower()
                 _zm = re.search(r"show_(\d+)", _tag)
+                _is_tads = "tads.me" in _tl
+                _is_mt = bool(_zm) or (not _is_tads and ("monetag" in _tl or "fpyf8.top" in _tl or "sdk.js" in _tl))
+                if _is_tads and not _st: continue  # 🆕 TADS-সুইচ OFF → বাদ
+                if _is_mt and not _sm: continue    # 🆕 মনিটেক-সুইচ OFF → বাদ
+                _seen.add(_tl)
                 if _zm: _out.append({"type": "zone", "zone": _zm.group(1)})
-                elif "tads.me" in _tag.lower(): _out.append({"type": "tads", "tag": _tag})
+                elif "tads.me" in _tl: _out.append({"type": "tads", "tag": _tag})
                 else: _out.append({"type": "script", "tag": _tag})
             return _out
-        _pool = _classify_pool(_mtcfg.get("entries"), set())
-        _adult_pool = _classify_pool(_mtcfg.get("adult_entries"), set())
+        _pool = _classify_pool(_mtcfg.get("entries"), set(), False)
+        _adult_pool = _classify_pool(_mtcfg.get("adult_entries"), set(), True)
         # head-এ একবারই বসে (SDK একবার লোড হলেই হবে) — তবে পুল-আইটেম দুই পুলেই থাকবে (রাউটিং আলাদা)
         _seen_head = set()
         for _p in (list(_pool) + list(_adult_pool)):
@@ -6283,6 +6382,10 @@ async def web_ui(request: Request):
                                    "tads_placement": str(_mtcfg.get("tads_placement") or ""),
                                    "tads_placement_adult": str(_mtcfg.get("tads_placement_adult") or ""),
                                    "enabled": bool(_mtcfg.get("enabled")),
+                                   # 🆕 ৩০শ রাউন্ড: প্রতি নেটওয়ার্কের আলাদা ON/OFF সুইচ — পেজ-লোডেই বসে যাবে
+                                   "sw_monetag": bool(_mtcfg.get("sw_monetag", True)),
+                                   "sw_tads": bool(_mtcfg.get("sw_tads", True)),
+                                   "sw_tads_adult": bool(_mtcfg.get("sw_tads_adult", True)),
                                    "pool": _pool, "adult_pool": _adult_pool})
     except Exception as _me:
         print(f"⚠️ mini-ads head inject warning: {_me}")
@@ -8214,7 +8317,7 @@ async def web_ui(request: Request):
             let activeCat = "Home"; let userFavs = []; let active18Btn = null; let activeFileId = null; let activeIsAdult = false; let adStartTime = 0; let currentViewMovies = [];
             // 🔙 ডিটেইলস খোলার আগের ট্যাব + স্ক্রল পজিশন — ব্যাক করলে সেখানেই ফেরা যাবে
             let detailsReturnTab = 'home'; let detailsReturnScroll = 0;
-            let adRound = 0; let adCountdownTimer = null; let adSettings = {ad_count: 1, ad_wait: 10, series_per_page: 10, series_default_order: 'old', combo_position: 'bottom', auto_flip_on_new: true, active_link: '', active_adult_link: ''}; let adAwayMs = 0; let adAwayStart = null; let adWasHidden = false;
+            let adRound = 0; let adCountdownTimer = null; let adSettings = {ad_count: 1, ad_wait: 10, series_per_page: 10, series_default_order: 'old', combo_position: 'bottom', auto_flip_on_new: true, active_link: '', active_adult_link: '', watch_gate: true}; let adAwayMs = 0; let adAwayStart = null; let adWasHidden = false;
             /* 🆕 ১৭শ রাউন্ড: old-adModal গেট কোন কাজে চলছে — 'file' = old-রিপোর হুবহু ফাইল-ডেলিভারি;
                'file_q' = প্রতি-কোয়ালিটি আনলক-সেভ + ফাইল; 'unlock_count' = "৪ অ্যাড দেখে সব আনলক"-কাউন্ট;
                'adcoin' = বিজ্ঞাপন দেখে কয়েন — ভেরিফাই শেষে এই অনুযায়ী অ্যাকশন (old-সেম মোডাল/টাইমিং) */
@@ -9350,7 +9453,7 @@ async def web_ui(request: Request):
                (tg.showAlert) + সতর্ক-বার্তা মোডাল খোলা থাকবে; আলাদা সতর্ক-পেজ-মোডাল সরিয়ে দেওয়া হয়েছে */
             /* ═══ 🆕 মালিকের ১১শ রাউন্ড: মনিটেক-গেট + ডাইরেক্ট-লিঙ্ক গেট (দুই আলাদা গেট) +
                প্রতি-কোয়ালিটি আনলক-মোডাল + বন্ধু-শেয়ার আনলক + বিজ্ঞাপন-দেখে-কয়েন ═══ */
-            let monetagState = { enabled: false, codes: [], scripts: [], links: [], loaded: false, open_mode: 'auto', adult_open_mode: 'auto', mini_flow: false, tads_placement: '', tads_placement_adult: '', adult_codes: [], adult_scripts: [], adult_links: [] };
+            let monetagState = { enabled: false, codes: [], scripts: [], links: [], loaded: false, open_mode: 'auto', adult_open_mode: 'auto', mini_flow: false, tads_placement: '', tads_placement_adult: '', adult_codes: [], adult_scripts: [], adult_links: [], sw_monetag: true, sw_tads: true, sw_tads_adult: true };
             /* 🆕 সার্ভার-ট্রুথ boot-merge (মালিকের "ব্যাক আসার পর ফাইল সাথে সাথে দিচ্ছে" বাগের মূল-ফিক্স):
                আগে পুরো পুল/সুইচ /api/web/ads/monetag fetch-এর উপর নির্ভর করত — fetch একবার ফেল হলে
                (নেটওয়ার্ক/auth) monetagState খালি-ই থেকে যেত আর miniFlowOn() false ধরে মিনি-অ্যাড সাইলেন্ট-স্কিপ
@@ -9373,6 +9476,10 @@ async def web_ui(request: Request):
                     monetagState.tads_placement = String(MINI_ADS_SRV.tads_placement || '');
                     monetagState.tads_placement_adult = String(MINI_ADS_SRV.tads_placement_adult || '');  /* 🆕 Movie Box Adult #14016 */
                     monetagState.enabled = !!MINI_ADS_SRV.enabled;  /* fetch-ফেল হলেও মনিটেগ-ফ্লো চলবে */
+                    /* 🆕 ৩০শ রাউন্ড (মালিকের সুইচ): প্রতি নেটওয়ার্কের আলাদা ON/OFF — সার্ভার-ট্রুথ পেজ-লোডেই বসে */
+                    monetagState.sw_monetag = MINI_ADS_SRV.sw_monetag !== false;
+                    monetagState.sw_tads = MINI_ADS_SRV.sw_tads !== false;
+                    monetagState.sw_tads_adult = MINI_ADS_SRV.sw_tads_adult !== false;
                     monetagState.srv_ready = true;
                 }
             } catch(eSrv) {}
@@ -9415,6 +9522,10 @@ async def web_ui(request: Request):
                         monetagState.open_mode = (d.open_mode === 'external' || d.open_mode === 'inapp') ? d.open_mode : 'auto';
                         /* 🔴 ২৭শ রাউন্ড: ১৮+ অ্যাডের নিজস্ব সুইচ-স্টেট (auto = মিনি-ব্রাউজার, external = ডিফল্ট ব্রাউজার) */
                         monetagState.adult_open_mode = (d.adult_open_mode === 'external' || d.adult_open_mode === 'inapp') ? d.adult_open_mode : 'auto';
+                        /* 🆕 ৩০শ রাউন্ড (মালিকের সুইচ): প্রতি নেটওয়ার্কের আলাদা ON/OFF — ফ্রেশ-ভ্যালু */
+                        monetagState.sw_monetag = d.sw_monetag !== false;
+                        monetagState.sw_tads = d.sw_tads !== false;
+                        monetagState.sw_tads_adult = d.sw_tads_adult !== false;
                         monetagState.codes.forEach(function(c) { injectMonetagTag(c.tag); });  // SDK ট্যাগ একবারই ইনজেক্ট → show_<zone>() গ্লোবাল হয়
                     }
                 } catch(e) {}
@@ -9454,20 +9565,38 @@ async def web_ui(request: Request):
             /* 🆕 ২৯শ রাউন্ড (মালিকের হুকুম): নরমাল মুভি → নরমাল-পুল + Widget #14015;
                ১৮+ মুভি → অ্যাডাল্ট-পুল + Widget #14016। ১৮+ পুল খালি হলে নরমাল-পুলে ফলব্যাক —
                কোনো অ্যাড-ইমপ্রেশন নষ্ট হবে না */
+            /* 🆕 ৩০শ রাউন্ড (মালিকের সুইচ): প্রতি নেটওয়ার্কের আলাদা ON/OFF — মনিটেক / TADS-নরমাল / TADS-১৮+।
+               OFF নেটওয়ার্কের এন্ট্রি পুলেই আসবে না → ওই অ্যাড আর কোনোদিন চলবে না;
+               তিনটা সুইচই অফ হলে পুল খালি → miniFlowOn() false → মিনি-অ্যাড সম্পূর্ণ বন্ধ (সরাসরি ফাইল/পোস্টার)।
+               অজানা/অন্য জেনেরিক স্ক্রিপ্ট মিনি-ফ্লো মাস্টার-সুইচ মানে। */
+            function _swItemOk(item, adult) {
+                if (!item) return false;
+                if (item.type === 'zone') return monetagState.sw_monetag !== false;
+                const l = String(item.tag || '').toLowerCase();
+                const tadsOk = adult ? (monetagState.sw_tads_adult !== false) : (monetagState.sw_tads !== false);
+                if (item.type === 'tads') return tadsOk;
+                if (item.type === 'script') {
+                    if (l.indexOf('tads.me') !== -1) return tadsOk;
+                    if (l.indexOf('monetag') !== -1 || l.indexOf('fpyf8.top') !== -1 || l.indexOf('sdk.js') !== -1) return monetagState.sw_monetag !== false;
+                    return true;
+                }
+                return true;
+            }
             function miniPool(adult) {
                 const pool = [];
                 if (adult) {
                     (monetagState.adult_codes || []).forEach(function(c) { if (c && c.zone) pool.push({ type: 'zone', zone: c.zone }); });
                     (monetagState.adult_scripts || []).forEach(function(s) { pool.push({ type: _isTadsTag(s) ? 'tads' : 'script', tag: s }); });
-                    if (pool.length) return pool;
+                    if (pool.length) return pool.filter(function(it) { return _swItemOk(it, true); });
                 }
                 (monetagState.codes || []).forEach(function(c) { if (c && c.zone) pool.push({ type: 'zone', zone: c.zone }); });
                 (monetagState.scripts || []).forEach(function(s) { pool.push({ type: _isTadsTag(s) ? 'tads' : 'script', tag: s }); });
-                return pool;
+                return pool.filter(function(it) { return _swItemOk(it, adult); });
             }
             function miniGenericPool(adult) {
                 const src = (adult ? (monetagState.adult_scripts || []) : (monetagState.scripts || []));
-                const out = src.map(function(s) { return { type: _isTadsTag(s) ? 'tads' : 'script', tag: s }; });
+                const out = src.map(function(s) { return { type: _isTadsTag(s) ? 'tads' : 'script', tag: s }; })
+                               .filter(function(it) { return _swItemOk(it, adult); });
                 if (adult && !out.length) return miniGenericPool(false);  /* ১৮+ খালি → নরমাল ফলব্যাক */
                 return out;
             }
@@ -9557,6 +9686,8 @@ async def web_ui(request: Request):
                • onAdsNotFound = এখন অ্যাড নেই → resolve(false) → পুলের পরের স্ক্রিপ্ট
                • ৩-মিনিট সেফটি-ক্যাপ — কোনো অবস্থাতেই ইউজার আটকে থাকবে না */
             function runTadsNativeAd(adult) {
+                /* 🆕 ৩০শ রাউন্ড (মালিকের সুইচ): TADS OFF হলে নেটিভ অ্যাড-প্লে বাদ — পরের স্ক্রিপ্ট/ফাইলে চলে যায় */
+                if (adult ? (monetagState.sw_tads_adult === false) : (monetagState.sw_tads === false)) { return Promise.resolve(false); }
                 return new Promise(function(resolve) {
                     (async function() {
                         try {
@@ -9648,6 +9779,9 @@ async def web_ui(request: Request):
                     // 🔞 অ্যাডাল্ট কনটেন্টে মনিটেক চলবে না (মনিটেক অ্যাডাল্ট অ্যাড দেয় না) — কলার অ্যাডাল্ট-পুল ব্যবহার করবে
                     if (adult) { reject('adult'); return; }
                     if (!monetagState.enabled) { reject('no_ad'); return; }
+                    /* 🆕 ৩০শ রাউন্ড (মালিকের সুইচ): মনিটেক মিনি-অ্যাড OFF হলে SDK/লিঙ্ক-ফ্লো বাদ —
+                       কলার নরমাল ডাইরেক্ট-গেটে ফলব্যাক করবে (ডায়রেক্ট-লিঙ্ক গেট অক্ষত থাকে) */
+                    if (monetagState.sw_monetag === false) { reject('sw_off'); return; }
                     /* 🆕 ১৩শ রাউন্ড ফুল-ল্যাডার (আগে একটা এন্ট্রি ভালো না পেলেই মরত — "মনিটেক টোটালি
                        কাজ করতেছে না" তার মূল কারণ): সব SDK-কোড ক্রমে চেষ্টা → কেউ না চললে মনিটেক
                        লিঙ্ক-পুল (pool='monetag' ভেরিফাইড গেট) → কেউ না হলে reject (কলার নরমাল
@@ -9830,6 +9964,7 @@ async def web_ui(request: Request):
                 inappAdSt.wait = Math.max(1, parseInt(waitSec) || 10); inappAdSt.t0 = Date.now();
                 inappAdSt.done = false; inappAdSt.cb = cb || null;
                 inappAdSt.loading = false; inappAdSt.extFallback = false;  /* 🌐 ফলব্যাক-ফ্ল্যাগ ফ্রেশ */
+                inappAdSt.awaitReturn = false; inappAdSt.finishing = false;  /* 🆕 ৩০শ রাউন্ড: ফিরতে-অপেক্ষা ফ্রেশ */
                 document.getElementById('adGateModal').style.display = 'none';
                 document.getElementById('inappAdBrowser').style.display = 'flex';
                 if (inappAdUseExternal_()) {
@@ -9902,15 +10037,41 @@ async def web_ui(request: Request):
                 if (!inappAdSt.active) return;
                 const remain = Math.max(0, inappAdSt.wait * 1000 - (Date.now() - inappAdSt.t0));
                 inappAdUI_(remain);
-                if (remain <= 0 && !inappAdSt.done) { inappAdSt.done = true; adGate.done = true; inappAdUI_(0); inappAdFinish_(); }
+                if (remain <= 0 && !inappAdSt.done) {
+                    inappAdSt.done = true; adGate.done = true; inappAdUI_(0);
+                    /* 🆕 ৩০শ রাউন্ড (মালিকের নির্দেশ — "বট ৫ সেকেন্ড ধরে নিয়ে ইউজার না দেখেই মনিটেক/টিএস
+                       অ্যাড চালাই ফেলে, ইমপ্রেশন লস"): কাউন্টডাউন শেষ হলেও ইউজার এখনো Chrome/বাইরের
+                       ব্রাউজারে থাকলে (পেজ hidden বা ফোকাস নেই) এখনই ভেরিফাই/মিনি-অ্যাড চালানো হবে না —
+                       ইউজার ব্যাক করে অ্যাপে ফিরে আসবে, তখনই অটো-ভেরিফাই → মিনি-অ্যাড (মনিটেক/টিএস)
+                       ইউজারের সামনে শো হবে → তারপর ফাইল/পোস্টার। ফলে অ্যাড কখনো "না দেখেই" চলে যাবে না।
+                       🖥️ PC-তে hidden না হয়েও blur হয় — তাই document.hasFocus()-ও দেখা হচ্ছে।
+                       🛡️ কোনো সংকেত না এলেও ইউজার ✕ চাপলেই প্রসেস এগিয়ে যাবে — কেউ আটকাবে না। */
+                    if (document.hidden || document.visibilityState === 'hidden' || document.hasFocus() === false) { inappAdSt.awaitReturn = true; }
+                    else { inappAdFinish_(); }
+                }
             }
             function inappAdFinish_() {
                 /* ⏰ সময় শেষ → মোড অনুযায়ী ভেরিফাই/কলব্যাক — একবারই (cb নিজের হাতে নিয়ে ফেলা হয়) */
+                inappAdSt.finishing = true;  /* 🆕 ৩০শ রাউন্ড: ডাবল-ফিনিশ গার্ড */
                 const cb = inappAdSt.cb; inappAdSt.cb = null;
                 if (inappAdSt.mode === 'gate') { adGateVerify_(); return; }
                 inappAdHide_();
                 if (cb) { try { cb(); } catch(e) {} }
             }
+            /* 🆕 ৩০শ রাউন্ড (মালিকের নির্দেশ): কাউন্টডাউন শেষ হয়ে ইউজার বাইরে (Chrome) থাকলে ফ্লো ধরে রাখা হয় —
+               অ্যাপে ব্যাক করে ফিরে আসার সংকেত (visibilitychange/focus/ট্যাপ) পাওয়া মাত্রই
+               অটো-ভেরিফাই → মিনি-অ্যাড (মনিটেক/টিএস) ইউজারের সামনে চলবে → তারপর ফাইল/পোস্টার।
+               ২০শ রাউন্ডের শিক্ষা মেনে চার সংকেত-ই রাখা — মোবাইলে visibilitychange না এলেও ধরা পড়বে। */
+            function inappAdReturnCheck_() {
+                if (!inappAdSt.active || !inappAdSt.done || !inappAdSt.awaitReturn || inappAdSt.finishing) return;
+                if (document.hidden || document.visibilityState === 'hidden') return;
+                inappAdSt.awaitReturn = false;
+                inappAdFinish_();
+            }
+            document.addEventListener('visibilitychange', function() { if (document.visibilityState === 'visible') inappAdReturnCheck_(); });
+            window.addEventListener('focus', inappAdReturnCheck_);
+            window.addEventListener('pointerdown', inappAdReturnCheck_);
+            window.addEventListener('touchstart', inappAdReturnCheck_, {passive: true});
             function inappAdUI_(remainMs) {
                 try {
                     const chip = document.getElementById('inappAdTimerChip');
@@ -9932,6 +10093,7 @@ async def web_ui(request: Request):
             }
             function inappAdHide_() {
                 inappAdSt.active = false;
+                inappAdSt.awaitReturn = false; inappAdSt.finishing = false;  /* 🆕 ৩০শ রাউন্ড: ফিরতে-অপেক্ষা রিসেট */
                 if (inappAdSt.timer) { clearInterval(inappAdSt.timer); inappAdSt.timer = null; }
                 /* 🧹 লোড-ওয়েট টাইমার + iframe-লিসেনার পরিষ্কার — পরের গেটে বাসি হ্যান্ডলার চলবে না */
                 try { if (inappAdSt.loadWaitTimer) { clearTimeout(inappAdSt.loadWaitTimer); inappAdSt.loadWaitTimer = null; } if (inappAdSt.retryTimer) { clearTimeout(inappAdSt.retryTimer); inappAdSt.retryTimer = null; } } catch(e) {}
@@ -11522,6 +11684,14 @@ async def web_ui(request: Request):
             async function gateNextStep() {
                 let btn = document.getElementById('gateWatchBtn');
                 if (gateStep === 0) {
+                    /* 🆕 ৩০শ রাউন্ড (মালিকের সুইচ): Watch Now গেট OFF হলে অ্যাড-পেজ দেখানো হবে না —
+                       Watch Now ক্লিকেই সরাসরি মুভি-পোস্টারে (সুইচ ON = বর্তমান নরমাল প্রসেস)।
+                       ব্রডকাস্ট/লগ-চ্যানেল পোস্টের Watch Now গেটও এই সুইচ মানবে। */
+                    if (adSettings.watch_gate === false) {
+                        closeModal('fileGateModal');
+                        if (gateMovie) { currentViewMovies = [gateMovie]; openDetail(0); }
+                        return;
+                    }
                     /* 🆕 ১৫শ রাউন্ড: হুবহু আগের (রিপো) ফ্লো — Watch Now চাপলেই সরাসরি অ্যাড-গেট; আগের
                        বাইপাস-সিস্টেম (টোস্ট + মোডাল খোলা) ফিরে এসেছে — সতর্ক-পেজ-স্টেপ বাদ */
                     // 🎯 টাইটেলে "18+" থাকলে অ্যাডাল্ট লিংক পুল, নাহলে নরমাল লিংক পুল
@@ -11613,6 +11783,7 @@ async def web_ui(request: Request):
                     adSettings.ad_wait = Math.max(5, s.ad_wait || 10);
                     adSettings.active_link = s.active_link || '';
                     adSettings.active_adult_link = s.active_adult_link || '';
+                    adSettings.watch_gate = (s.watch_gate !== false);  /* 🆕 ৩০শ রাউন্ড: Watch Now গেট ON/OFF (মালিকের সুইচ) */
                     adSettings.series_per_page = Math.max(1, s.series_per_page || 10);  // 🎬 সিরিজ পেজিনেশন সেটিং (অ্যাডমিন সেট করেন)
                     adSettings.series_default_order = (s.series_default_order === 'new') ? 'new' : 'old';  // 🧭 ডাউনলোড লিস্টের ডিফল্ট ক্রম (অ্যাডমিন সেট করেন)
                     adSettings.combo_position = (s.combo_position === 'top') ? 'top' : 'bottom';  // 🎞 কম্বাইন্ড ফাইল সবার উপরে/নিচে (অ্যাডমিন সেট করেন)
@@ -12078,9 +12249,11 @@ async def get_public_settings():
                 "series_default_order": def_order, "combo_position": combo_pos, "auto_flip_on_new": auto_flip,
                 "theme_css": _tcss,
                 "active_link": (links[0] if links else ""), "active_adult_link": (alinks[0] if alinks else ""),
-                "has_normal": bool(links), "has_adult": bool(alinks)}
+                "has_normal": bool(links), "has_adult": bool(alinks),
+                # 🆕 ৩০শ রাউন্ড (মালিকের সুইচ): Watch Now গেট ON/OFF — OFF হলে Watch Now ক্লিকে সরাসরি পোস্টার
+                "watch_gate": bool(await get_setting("watch_gate_enabled", True))}
     except:
-        return {"ad_count": 1, "ad_wait": 10, "banners": False, "series_per_page": 10, "series_default_order": "old", "combo_position": "bottom", "auto_flip_on_new": True, "active_link": "", "active_adult_link": "", "has_normal": False, "has_adult": False}
+        return {"ad_count": 1, "ad_wait": 10, "banners": False, "series_per_page": 10, "series_default_order": "old", "combo_position": "bottom", "auto_flip_on_new": True, "active_link": "", "active_adult_link": "", "has_normal": False, "has_adult": False, "watch_gate": True}
 
 # 🖼️ প্লেসহোল্ডার-পোস্টার (সার্ভার নিজেই সার্ভ করে — বাইরের সার্ভিস মরলেও পোস্টার আর কখনো ভাঙবে না;
 # আগে একটা বাইরের প্লেসহোল্ডার-সার্ভিসে রিডাইরেক্ট হতো — সেটা মরে যাওয়ায় কিছু পোস্টার ব্রোকেন দেখাত)
@@ -12527,6 +12700,8 @@ async def admin_get_config(auth: bool = Depends(verify_admin)):
             "adcoin_daily": int(await get_setting("adcoin_daily", 3)),
             "adcoin_cooldown_h": int(await get_setting("adcoin_cooldown_h", 12)),
             "direct_ads_enabled": bool(await get_setting("direct_ads_enabled", True)),
+            # 🆕 ৩০শ রাউন্ড (মালিকের সুইচ): Watch Now গেট ON/OFF — ডিফল্ট ON (নরমাল প্রসেস)
+            "watch_gate_enabled": bool(await get_setting("watch_gate_enabled", True)),
             # 🆕 সিস্টেম-টাইমার কন্ট্রোল — সব অ্যাডমিন প্যানেল থেকে বদলানো যায়
             "del_minutes": _dt_m, "bcast_hours": _bd_h, "start_card_sec": _sc, "req_del_sec": _rd,
             "monetag": await monetag_get_cfg()}
@@ -12542,6 +12717,8 @@ class AdminConfigModel(BaseModel):
     adcoin_daily: int | None = None
     adcoin_cooldown_h: int | None = None
     direct_ads_enabled: bool | None = None
+    # 🆕 ৩০শ রাউন্ড (মালিকের সুইচ): Watch Now গেট ON/OFF
+    watch_gate_enabled: bool | None = None
     # 🆕 সিস্টেম-টাইমার (মালিকের নতুন নির্দেশ): ৩টা অটো-ডিলিট টাইমার প্যানেল থেকে কন্ট্রোল
     del_minutes: int | None = None        # ইউজার পাওয়া ফাইল কত মিনিট পরে অটো-ডিলিট (/settime-এর সাথে সিঙ্ক)
     bcast_hours: int | None = None        # ব্রডকাস্ট/লগ মেসেজ কত ঘণ্টা পরে অটো-ডিলিট (/setbcastdel-এর সাথে সিঙ্ক)
@@ -12574,6 +12751,10 @@ async def admin_set_config(d: AdminConfigModel, auth: bool = Depends(verify_admi
             await db.settings.update_one({"id": "adcoin_cooldown_h"}, {"$set": {"value": max(1, min(72, int(d.adcoin_cooldown_h)))}}, upsert=True)
         if d.direct_ads_enabled is not None:
             await db.settings.update_one({"id": "direct_ads_enabled"}, {"$set": {"value": bool(d.direct_ads_enabled)}}, upsert=True)
+        # 🆕 ৩০শ রাউন্ড (মালিকের সুইচ): Watch Now গেট ON/OFF — OFF হলে Watch Now ক্লিকে ৫ সে-র অ্যাড-পেজ বাদ,
+        # ইউজার সরাসরি মুভি-পোস্টারে চলে যাবে (ডাউনলোড গেট অপরিবর্তিত থাকবে)
+        if d.watch_gate_enabled is not None:
+            await db.settings.update_one({"id": "watch_gate_enabled"}, {"$set": {"value": bool(d.watch_gate_enabled)}}, upsert=True)
         # 🆕 সিস্টেম-টাইমার: ইউজার-ফাইল ডিলিট (মিনিট) — বট-কমান্ড /settime এবং deliver_movie_file একই "del_time" কী পড়ে
         if d.del_minutes is not None:
             v = max(1, min(4320, int(d.del_minutes)))  # ১ মিনিট – ৭২ ঘণ্টা
@@ -13157,15 +13338,23 @@ async def monetag_get_cfg():
         cfg = await db.settings.find_one({"id": "monetag_ads"})
         # 🆕 ২৮শ রাউন্ড: mini_flow-এর ডিফল্ট ON — মালিক সুইচ থেকে বন্ধ করলে তবেই False ধরা হবে
         if not cfg: return {"enabled": False, "entries": [], "adult_entries": [], "mini_flow": True,
-                            "tads_placement": "", "tads_placement_adult": ""}
+                            "tads_placement": "", "tads_placement_adult": "",
+                            "sw_monetag": True, "sw_tads": True, "sw_tads_adult": True}
         return {"enabled": bool(cfg.get("enabled")), "entries": list(cfg.get("entries") or []),
                 "adult_entries": list(cfg.get("adult_entries") or []),
                 "mini_flow": bool(cfg.get("mini_flow", True)),
                 "tads_placement": str(cfg.get("tads_placement") or ""),
-                "tads_placement_adult": str(cfg.get("tads_placement_adult") or "")}
+                "tads_placement_adult": str(cfg.get("tads_placement_adult") or ""),
+                # 🆕 ৩০শ রাউন্ড (মালিকের সুইচ): প্রতি নেটওয়ার্কের আলাদা ON/OFF —
+                # sw_monetag = মনিটেক (SDK জোন + মনিটেক ডায়রেক্ট লিঙ্ক), sw_tads = TADS/টিএস নরমাল,
+                # sw_tads_adult = TADS/টিএস ১৮+। যেটা অফ, শুধু ওটাই আর চলবে না; সব অফ = মিনি-অ্যাড বন্ধ
+                "sw_monetag": bool(cfg.get("sw_monetag", True)),
+                "sw_tads": bool(cfg.get("sw_tads", True)),
+                "sw_tads_adult": bool(cfg.get("sw_tads_adult", True))}
     except Exception:
         return {"enabled": False, "entries": [], "adult_entries": [], "mini_flow": True,
-                "tads_placement": "", "tads_placement_adult": ""}
+                "tads_placement": "", "tads_placement_adult": "",
+                "sw_monetag": True, "sw_tads": True, "sw_tads_adult": True}
 
 def _monetag_script_tag(value: str) -> str:
     """মনিটেক কোড-এন্ট্রি থেকে SDK <script> ট্যাগ: মালিক পুরো ট্যাগ পেস্ট করলে হুবহু সেটাই,
@@ -13360,25 +13549,40 @@ async def web_monetag_ads(d: dict = Body(...)):
         wuid, _ = tg_user_from_init(_init)
         if not wuid or not validate_tg_data(_init): return {"ok": False}
         cfg = await monetag_get_cfg()
+        # 🆕 ৩০শ রাউন্ড (মালিকের সুইচ): প্রতি নেটওয়ার্কের আলাদা ON/OFF — মনিটেক / TADS-নরমাল / TADS-১৮+।
+        # সুইচ OFF হলে ওই নেটওয়ার্কের এন্ট্রি মিনি-অ্যাপে আর যাবেই না (অন্য নেটওয়ার্ক নিজের সুইচ মেনে চলবে;
+        # তিনটাই অফ করলে মিনি-অ্যাড কিছুই চলবে না)। অজানা/অন্য জেনেরিক স্ক্রিপ্ট মাস্টার-সুইচ (enabled) মানে।
+        _sw_mt = bool(cfg.get("sw_monetag", True))
+        _sw_td = bool(cfg.get("sw_tads", True))
+        _sw_tda = bool(cfg.get("sw_tads_adult", True))
+        def _sw_script_ok(_tag: str, _adult: bool) -> bool:
+            _l = str(_tag or "").lower()
+            if "tads.me" in _l: return _sw_tda if _adult else _sw_td
+            if "monetag" in _l or "fpyf8.top" in _l or "sdk.js" in _l: return _sw_mt
+            return True
         codes, scripts, links = [], [], []
         for e in (cfg.get("entries") or []):
             if e.get("type") == "code":
+                if not _sw_mt: continue  # 🆕 মনিটেক-সুইচ OFF → SDK জোন বাদ
                 tag = _monetag_script_tag(e.get("value") or "")
                 zm = re.search(r"show_(\d+)", tag)
                 if zm: codes.append({"zone": zm.group(1), "tag": tag})
-                elif "<script" in str(tag).lower(): scripts.append(tag)  # 🆕 জেনেরিক স্ক্রিপ্ট (tads ইত্যাদি)
+                elif "<script" in str(tag).lower() and _sw_script_ok(tag, False): scripts.append(tag)  # 🆕 জেনেরিক স্ক্রিপ্ট (tads ইত্যাদি)
             elif e.get("type") == "link":
+                if not _sw_mt: continue  # 🆕 মনিটেক-সুইচ OFF → মনিটেক ডায়রেক্ট লিঙ্ক বাদ
                 v = str(e.get("value") or "").strip()
                 if v.startswith(("http://", "https://")): links.append(v)
         # 🆕 ২৯শ রাউন্ড: ১৮+ অ্যাডাল্ট-পুলও একই ক্লাসিফিকেশন — ১৮+ মুভির মিনি-অ্যাড এই পুল থেকেই চলবে
         acodes, ascripts, alinks = [], [], []
         for e in (cfg.get("adult_entries") or []):
             if e.get("type") == "code":
+                if not _sw_mt: continue
                 tag = _monetag_script_tag(e.get("value") or "")
                 zm = re.search(r"show_(\d+)", tag)
                 if zm: acodes.append({"zone": zm.group(1), "tag": tag})
-                elif "<script" in str(tag).lower(): ascripts.append(tag)
+                elif "<script" in str(tag).lower() and _sw_script_ok(tag, True): ascripts.append(tag)
             elif e.get("type") == "link":
+                if not _sw_mt: continue
                 v = str(e.get("value") or "").strip()
                 if v.startswith(("http://", "https://")): alinks.append(v)
         return {"ok": True, "enabled": bool(cfg.get("enabled")), "codes": codes, "scripts": scripts, "links": links,
@@ -13387,6 +13591,10 @@ async def web_monetag_ads(d: dict = Body(...)):
                 "tads_placement_adult": str(cfg.get("tads_placement_adult") or ""),
                 "mini_flow": bool(cfg.get("mini_flow")),  # 🆕 নতুন অ্যাড-ফ্লো টগল (মালিকের প্যানেল-সুইচ)
                 "tads_placement": str(cfg.get("tads_placement") or ""),  # 🆕 TADS Widget placement (fullscreen-অ্যাডের জন্য)
+                # 🆕 ৩০শ রাউন্ড: প্রতি নেটওয়ার্কের আলাদা ON/OFF সুইচ-স্টেট — মিনি-অ্যাপ JS-ও দ্বিতীয় প্রহরী হিসেবে মানবে
+                "sw_monetag": bool(cfg.get("sw_monetag", True)),
+                "sw_tads": bool(cfg.get("sw_tads", True)),
+                "sw_tads_adult": bool(cfg.get("sw_tads_adult", True)),
                 "direct_enabled": bool(await get_setting("direct_ads_enabled", True)),
                 "open_mode": str(await get_setting("ad_link_open_mode", "auto")),
                 # 🔴 ২৭শ রাউন্ড: ১৮+ অ্যাডের নিজস্ব সুইচ (auto = মিনি-ব্রাউজার সিস্টেমে, external = ডিফল্ট ব্রাউজারে)
@@ -13489,7 +13697,11 @@ async def admin_monetag_get(auth: bool = Depends(verify_admin)):
             # 🆕 নতুন অ্যাড-ফ্লো টগল (মালিকের স্ক্রিনশট-নির্দেশ): ডাইরেক্ট-লিঙ্ক থেকে ফিরলে টেলিগ্রাম-মিনি অ্যাড
             "mini_flow": bool(cfg.get("mini_flow")),
             # 🆕 TADS Widget placement ID (fullscreen-অ্যাড নেটিভ চালাতে লাগে)
-            "tads_placement": str(cfg.get("tads_placement") or "")}
+            "tads_placement": str(cfg.get("tads_placement") or ""),
+            # 🆕 ৩০শ রাউন্ড (মালিকের সুইচ): প্রতি নেটওয়ার্কের আলাদা ON/OFF — মনিটেক / TADS-নরমাল / TADS-১৮+
+            "sw_monetag": bool(cfg.get("sw_monetag", True)),
+            "sw_tads": bool(cfg.get("sw_tads", True)),
+            "sw_tads_adult": bool(cfg.get("sw_tads_adult", True))}
 
 @app.post("/api/admin/monetag")
 async def admin_monetag(d: MonetagModel, auth: bool = Depends(verify_admin)):
@@ -13540,6 +13752,17 @@ async def admin_monetag(d: MonetagModel, auth: bool = Depends(verify_admin)):
             #         ২) মনিটেক/টেলিগ্রাম-মিনি অ্যাড শেষ হলে পরের মিনি-অ্যাড-স্ক্রিপ্টও চলবে, তারপর ফাইল।
             #   OFF → আগের নরমাল প্রসেস (ডাইরেক্ট-লিঙ্ক থেকে ফিরলেই ফাইল, অতিরিক্ত অ্যাড নেই)
             await db.settings.update_one({"id": "monetag_ads"}, {"$set": {"mini_flow": bool(d.enabled)}}, upsert=True)
+        elif d.action == "set_sw_monetag" and d.enabled is not None:
+            # 🆕 ৩০শ রাউন্ড (মালিকের সুইচ): মনিটেক মিনি-অ্যাড (SDK জোন + মনিটেক ডায়রেক্ট লিঙ্ক) ON/OFF —
+            # OFF হলে মনিটেকের কোনো মিনি-অ্যাড আর চলবে না; বাকি নেটওয়ার্ক (TADS) নিজের সুইচ মেনে চলবে
+            await db.settings.update_one({"id": "monetag_ads"}, {"$set": {"sw_monetag": bool(d.enabled)}}, upsert=True)
+        elif d.action == "set_sw_tads" and d.enabled is not None:
+            # 🆕 TADS (টিএস) মিনি-অ্যাড নরমাল মুভির জন্য ON/OFF — OFF হলে নরমাল মুভিতে TADS আর চলবে না
+            # (মনিটেক চালু থাকলে নরমাল মুভিতে মনিটেকই চলবে)
+            await db.settings.update_one({"id": "monetag_ads"}, {"$set": {"sw_tads": bool(d.enabled)}}, upsert=True)
+        elif d.action == "set_sw_tads_adult" and d.enabled is not None:
+            # 🆕 TADS (টিএস) মিনি-অ্যাড ১৮+ মুভির জন্য ON/OFF — OFF হলে ১৮+ মুভিতে TADS আর চলবে না
+            await db.settings.update_one({"id": "monetag_ads"}, {"$set": {"sw_tads_adult": bool(d.enabled)}}, upsert=True)
         elif d.action == "set_tads_placement":
             # 🆕 TADS Widget placement ID — TADS ক্যাবিনেট → Monetization → Widgets →
             # widget বানালে যে আইডি মেলে সেটা এখানে সেভ; tads.ads.init({placement: ID})-তে লাগে।
@@ -14635,6 +14858,10 @@ async def init_bot_commands():
         types.BotCommand(command="ads", description="💰 সব অ্যাড সেটিংস ও লিঙ্ক লিস্ট দেখুন"),
         types.BotCommand(command="setadwait", description="⏱️ ডাউনলোড গেটের অপেক্ষার সেকেন্ড — /setadwait 10"),
         types.BotCommand(command="setwatchwait", description="🎬 Watch Now গেটের অপেক্ষার সেকেন্ড — /setwatchwait 5"),
+        types.BotCommand(command="watchgate", description="🎬 Watch Now গেট ON/OFF — /watchgate off"),
+        types.BotCommand(command="swmonetag", description="📺 মনিটেক মিনি-অ্যাড ON/OFF — /swmonetag off"),
+        types.BotCommand(command="swtads", description="🎯 TADS মিনি-অ্যাড (নরমাল) ON/OFF — /swtads off"),
+        types.BotCommand(command="swtadsadult", description="🎯 TADS মিনি-অ্যাড (১৮+) ON/OFF — /swtadsadult off"),
         types.BotCommand(command="setbcastdel", description="📢 ব্রডকাস্ট অটো-ডিলিট ঘণ্টা — /setbcastdel 72"),
         types.BotCommand(command="settg", description="📣 টেলিগ্রাম চ্যানেল লিঙ্ক সেট করুন — /settg url"),
         types.BotCommand(command="setlogchannel", description="📺 লগ চ্যানেল সেট করুন — ফরোয়ার্ডে রিপ্লাই দিন"),
