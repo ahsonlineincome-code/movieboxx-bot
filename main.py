@@ -11534,12 +11534,22 @@ async def web_ui(request: Request):
         </script>
     </body></html>'''
     
-    html_code = html_code.replace("__DL_JSON__", dl_json)
-    html_code = html_code.replace("__ADL_JSON__", adl_json)
+    # 🔒🔒🔒 পেজ-ব্রেকার ফিক্স (মালিকের স্ক্রিনশট: "মুভি বক্স জগতে স্বাগতম" + স্পিনারে চিরকাল আটকে থাকা) 🔒🔒🔒
+    # কারণ: TADS/Monetag <script>-ট্যাগের ভেতরে </script> থাকে। ওই ট্যাগ JSON-হয়ে পেজের
+    # ইনলাইন <script>-ব্লকে (MINI_ADS_SRV) বসলে ব্রাউজারের HTML-পার্সার JS-স্ট্রিং বোঝে না —
+    # </script> দেখেই "স্ক্রিপ্ট শেষ" ভেবে ব্লকটা মাঝপথে বন্ধ করে দেয় → SyntaxError →
+    # পুরো অ্যাপ-JS (tg.init, welcome-hide টাইমার সহ) কোনোদিন চলেই নি → ওয়েলকাম-স্ক্রিন
+    # চিরকাল স্পিনার ঘোরায় → ইউজার অ্যাপে ঢুকতেই পারে না।
+    # সমাধান: ইনলাইন-JSON-এর সব '<' → '\u003c' — JS-স্ট্রিং-এর ভেতরে এটা হুবহু '<'-ই,
+    # কিন্তু HTML-পার্সার আর </script> চেনে না। পেজ আর কোনোদিন ভাঙবে না।
+    def _js_esc(s):
+        return str(s).replace("<", "\\u003c")
+    html_code = html_code.replace("__DL_JSON__", _js_esc(dl_json))
+    html_code = html_code.replace("__ADL_JSON__", _js_esc(adl_json))
     # 🆕 মিনি-অ্যাড সার্ভার-কনফিগ: head-স্ক্রিপ্ট + MINI_ADS_SRV — ETag-এর আগেই বসে, তাই
     # প্যানেলে স্ক্রিপ্ট/সুইচ/placement বদলালে হ্যাশ বদলায় → ইউজার অটো নতুন পেজ পায়
     html_code = html_code.replace("__MINI_ADS_HEAD__", _mini_head)
-    html_code = html_code.replace("__MINI_ADS_CFG__", _mini_cfg_js)
+    html_code = html_code.replace("__MINI_ADS_CFG__", _js_esc(_mini_cfg_js))
     html_code = html_code.replace("__BOT_USERNAME__", BOT_USERNAME)
     # 🆕 ইন-অ্যাপ অ্যাড-ব্রাউজারের টপ-বারে বটের নাম (মনিটেগ-স্টাইল রেফারেন্সের সাইট-নামের জায়গায়)
     html_code = html_code.replace("__BOT_NAME__", "Movie Box")
@@ -11548,11 +11558,11 @@ async def web_ui(request: Request):
     html_code = html_code.replace("__BOT_USERNAME__", BOT_USERNAME)
     # 🚫 মালিকের ১২শ রাউন্ড: ব্যানার-অ্যাড সম্পূর্ণ বাদ — আর কোনো ব্যানার-JS ওয়েবসাইটে যায় না
     # (আগের __BANNERS_ON__/__BANNER_*__ রিপ্লেসগুলো বাদ; টোকেনগুলো HTML-তে আর নেই-ই)
-    # 💰 ফিড ব্যানার কনফিগ (JS দিয়ে iframe বানাতে)
-    html_code = html_code.replace("__AD300_CONF__", json.dumps(BANNER_300_CONF))
-    html_code = html_code.replace("__AD320_CONF__", json.dumps(BANNER_320_CONF))
-    html_code = html_code.replace("__ADULT_CONF__", json.dumps(BANNER_ADULT_CONF))
-    html_code = html_code.replace("__AD320_ADULT_CONF__", json.dumps(BANNER_320_ADULT_CONF))
+    # 💰 ফিড ব্যানার কনফিগ (JS দিয়ে iframe বানাতে) — সেফ-এস্কেপসহ (একই পেজ-ব্রেকার সুরক্ষা)
+    html_code = html_code.replace("__AD300_CONF__", _js_esc(json.dumps(BANNER_300_CONF)))
+    html_code = html_code.replace("__AD320_CONF__", _js_esc(json.dumps(BANNER_320_CONF)))
+    html_code = html_code.replace("__ADULT_CONF__", _js_esc(json.dumps(BANNER_ADULT_CONF)))
+    html_code = html_code.replace("__AD320_ADULT_CONF__", _js_esc(json.dumps(BANNER_320_ADULT_CONF)))
     # 🎨 অ্যাডমিন-প্যানেলের "কালার" ট্যাব: সেভ করা রংগুলো <style> হিসেবে ঢোকানো —
     # ETag এর আগে বসে, তাই রং বদলালেই হ্যাশ বদলায় → ইউজারের ক্যাশ অটো-রিফ্রেশ (হুবহু নতুন রং)।
     try:
