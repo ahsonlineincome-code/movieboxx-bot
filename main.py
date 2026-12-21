@@ -514,11 +514,18 @@ async def seed_default_ads():
             "<script src=\"https://w.tads.me/widget.js\" data-app=\"app_8L5Kxa883uwzxQfK\"></script>",
         ]
         mt_cfg2 = await db.settings.find_one({"id": "monetag_ads"})
-        _mvals = {str(e.get("value") or "").strip() for e in (mt_cfg2.get("entries") or [])} if mt_cfg2 else set()
-        _new_entries = [{"type": "code", "value": s, "added_at": datetime.datetime.utcnow()} for s in OWNER_MINI_SCRIPTS if s not in _mvals]
-        if _new_entries:
-            await db.settings.update_one({"id": "monetag_ads"}, {"$addToSet": {"entries": {"$each": _new_entries}}}, upsert=True)
-            print(f"📺 Seeded {len(_new_entries)} owner mini-app ad script(s) (libtl + tads).")
+        # 🔞 ৩৪শ রাউন্ড (মালিকের হুকুম — "প্যানেলে যা সেট করব তাই অ্যাড আসবে, এর বাইরে একটাও না"):
+        # সিড এখন মার্কার-গার্ডেড — জীবনে একবারই বসে; প্যানেল থেকে মুছে ফেললে রিস্টার্টেও আর
+        # ফিরে আসবে না (আগে প্রতি রিস্টার্টে ডিলিট করা পুরনো অ্যাড আবার ঢুকে যেত — মালিকের
+        # "ওল্ড অ্যাড রান হয়েছে অথচ প্যানেলে সেট নাই"-র মূল কারণ)
+        if not mt_cfg2 or not mt_cfg2.get("mini_seed_done"):
+            _mvals = {str(e.get("value") or "").strip() for e in (mt_cfg2.get("entries") or [])} if mt_cfg2 else set()
+            _new_entries = [{"type": "code", "value": s, "added_at": datetime.datetime.utcnow()} for s in OWNER_MINI_SCRIPTS if s not in _mvals]
+            if _new_entries:
+                await db.settings.update_one({"id": "monetag_ads"}, {"$addToSet": {"entries": {"$each": _new_entries}}}, upsert=True)
+                print(f"📺 Seeded {len(_new_entries)} owner mini-app ad script(s) (libtl + tads).")
+            await db.settings.update_one({"id": "monetag_ads"}, {"$set": {"mini_seed_done": True}}, upsert=True)
+            print("📺 Mini-ad seed marked done — panel deletions now stick permanently.")
         # 🆕 মালিকের ২৯শ রাউন্ড (TADS-স্ক্রিনশট): নরমাল মুভি = Widget #14015 "Movie Box", ১৮+ মুভি =
         # Widget #14016 "Movie Box Adult" — দুটো Placement ID একবারই বসে; পরে প্যানেল থেকে বদলালে সেটাই ফাইনাল
         _mtp = await db.settings.find_one({"id": "monetag_ads"})
@@ -4082,7 +4089,7 @@ async def admin_panel_ui(request: Request, auth: bool = Depends(verify_admin)):
                         <!-- 🩺 ডায়াগনস্টিক বক্স: মনিটেক-অ্যাড কেন আসছে না — গত ২৪ ঘণ্টার ফেল-কারণের গোনা -->
                         <div id="monetagDiag" class="note" style="display:none; margin-top:10px; border-color:rgba(56,189,248,.4);"></div>
                         <div id="monetagPool" style="margin-top:10px;"><div class="empty">লোড হচ্ছে...</div></div>
-                        <div class="note">💡 এখানে দেওয়া প্রতিটা স্ক্রিপ্ট মিনি-অ্যাপ পেজের <b>&lt;head&gt;-এ টপ-লেভেলে লোড হয়</b> (telegram-web-app.js-এর ঠিক পরে — TADS-এর অফিসিয়াল নিয়ম)। ফলে ১) যতবার ইউজার Telegram-এর ভিতরে অ্যাপ খোলে, TADS-এর <b>signed open</b> জমে → <b>ভেরিফিকেশন ০/৫০</b> পূরণ হলে "Waiting" থেকে Verified হবে; ২) Monetag SDK-জোন <b>show_()</b> দিয়ে আর TADS <b>tads.ads.init + showAd()</b> দিয়ে <b>নেটিভ ফুলস্ক্রিন-অ্যাড</b> চলে — কোনো আলাদা মিনি-ব্রাউজার লাগে না। যত খুশি স্ক্রিপ্ট/লিঙ্ক যোগ দিন — রোটেশনে র‍্যান্ডমলি ঘুরবে; × চেপে মুছে ফেলাও যায়। 🩺 TADS অ্যাড না-চলার কারণ ডায়াগনস্টিকে দেখা যাবে (tads_no_placement = Widget ID বসানো হয়নি)।</div>
+                        <div class="note">💡 <b>৩৪শ রাউন্ড (মালিকের হুকুম — প্যানেল-অনলি অ্যাড):</b> এখন <b>শুধু প্যানেলে সেট করা অ্যাডই</b> চলবে — এর বাইরে কোনো হার্ডকোড/সিড অ্যাড নেই; প্যানেল থেকে মুছলে রিস্টার্টেও আর ফিরে আসবে না। TADS widget-স্ক্রিপ্ট পেজের <b>&lt;head&gt;-এ টপ-লেভেলে লোড হয়</b> (TADS-এর অফিসিয়াল নিয়ম) — ফলে অ্যাপ খুললেই TADS-এর <b>signed open</b> জমে → ভেরিফিকেশন পূরণ হলে "Waiting" থেকে Verified হবে। Monetag SDK-জোন পেজ-লোডে অটো-লোড হয় <b>না</b> — নরমাল মুভির মনিটেক-অ্যাড চলার মুহূর্তে লোড হয়ে <b>show_()</b> দিয়ে নেটিভ চলে; TADS <b>tads.ads.init + showAd()</b> দিয়ে নেটিভ ফুলস্ক্রিন-অ্যাড চলে — কোনো আলাদা মিনি-ব্রাউজার লাগে না। 🔞 ১৮+ মুভিতে মনিটেকের কোনো স্ক্রিপ্টই লোড/চলবে না — শুধু TADS (১৮+)। × চেপে যেকোনো এন্ট্রি মুছে ফেলাও যায়। 🩺 TADS অ্যাড না-চলার কারণ ডায়াগনস্টিকে দেখা যাবে (tads_no_placement = Widget ID বসানো হয়নি)।</div>
                     </div>
                     <!-- ═══ 🆕 ২৯শ রাউন্ড (মালিকের হুকুম): ১৮+ অ্যাডাল্ট মিনি অ্যাডস — নরমাল কার্ড থেকে সম্পূর্ণ আলাদা ═══
                          ১৮+ মুভির ডাইরেক্ট-লিঙ্ক/গেট চললে মিনি-অ্যাড এই পুল থেকেই চলবে আর TADS widget
@@ -6396,9 +6403,13 @@ async def web_ui(request: Request):
             return _out
         _pool = _classify_pool(_mtcfg.get("entries"), set(), False)
         _adult_pool = _classify_pool(_mtcfg.get("adult_entries"), set(), True)
-        # head-এ একবারই বসে (SDK একবার লোড হলেই হবে) — তবে পুল-আইটেম দুই পুলেই থাকবে (রাউটিং আলাদা)
+        # 🔞 ৩৪শ রাউন্ড (মালিকের হুকুম): head-এ এখন শুধু TADS widget-স্ক্রিপ্ট বসে (TADS-এর
+        # signed-open গোনার নিয়ম) — মনিটেক SDK সহ অন্য কোনো অ্যাড-স্ক্রিপ্ট পেজ-লোডে অটো-লোড
+        # হবেই না (১৮+ পেজেও ঢুকবে না); মনিটেক জোন নরমাল মুভির মিনি-অ্যাড চলার মুহূর্তে
+        # ক্লায়েন্টে লেজি-লোড হয় (_mtSlotRun / runMonetagRewarded)
         _seen_head = set()
         for _p in (list(_pool) + list(_adult_pool)):
+            if _p.get("type") != "tads": continue  # 🔞 শুধু TADS head-এ যাবে
             if _p.get("tag") and _p["tag"].lower() not in _seen_head:
                 _seen_head.add(_p["tag"].lower())
                 _mini_head += _p["tag"] + "\n        "
@@ -9547,7 +9558,11 @@ async def web_ui(request: Request):
                         monetagState.sw_monetag = d.sw_monetag !== false;
                         monetagState.sw_tads = d.sw_tads !== false;
                         monetagState.sw_tads_adult = d.sw_tads_adult !== false;
-                        monetagState.codes.forEach(function(c) { injectMonetagTag(c.tag); });  // SDK ট্যাগ একবারই ইনজেক্ট → show_<zone>() গ্লোবাল হয়
+                        /* 🔞 ৩৪শ রাউন্ড (মালিকের হুকুম — "১৮+ এ এখনো মনিটেক আসছে"): মনিটেক SDK আর
+                           পেজ-লোডে অটো-ইনজেক্ট হবে না — এটাই ছিল ১৮+ মুভিতেও মনিটেক-অ্যাড দেখার মূল
+                           কারণ (প্রতিটা পেজে SDK লোড হয়ে নিজে থেকেই অ্যাড ছুড়ত)। এখন নরমাল মুভির
+                           মনিটেক-স্লট চলার মুহূর্তে _mtSlotRun/runMonetagRewarded লেজি-ইনজেক্ট করে —
+                           ১৮+ পেজে মনিটেকের কোনো স্ক্রিপ্টই লোড হবে না, চলবে তো নয়ই */
                     }
                 } catch(e) {}
             }
@@ -9618,7 +9633,9 @@ async def web_ui(request: Request):
                 const src = (adult ? (monetagState.adult_scripts || []) : (monetagState.scripts || []));
                 const out = src.map(function(s) { return { type: _isTadsTag(s) ? 'tads' : 'script', tag: s }; })
                                .filter(function(it) { return _swItemOk(it, adult); });
-                if (adult && !out.length) return miniGenericPool(false);  /* ১৮+ খালি → নরমাল ফলব্যাক */
+                /* 🔞 ৩৪শ রাউন্ড: ১৮+ এ জেনেরিক-পুল খালি হলেও নরমাল-পুলে আর ফলব্যাক নয় —
+                   মনিটেক স্ক্রিপ্ট ১৮+ তে কোনো পথেই চলবে না (শুধু TADS) */
+                if (adult) return out.filter(function(it) { return it.type === 'tads'; });
                 return out;
             }
             function miniFlowOn() { return !!(monetagState.mini_flow && (miniPool(false).length || miniPool(true).length)); }
@@ -9767,11 +9784,23 @@ async def web_ui(request: Request):
                     /* 🔞 ৩২শ রাউন্ড (মালিকের হুকুম): ১৮+ কনটেন্টে মনিটেক একেবারেই নয় — সাপোর্ট নেই, অ্যাকাউন্ট-রিস্ক। শুধু TADS। */
                     if (adult) return Promise.resolve(false);
                     if (monetagState.sw_monetag === false) return Promise.resolve(false);  /* 🆕 মনিটেক-সুইচ OFF → স্লট স্কিপ */
-                    const zones = (monetagState.codes || [])  /* 🔞 ৩৩শ রাউন্ড: মনিটেক-স্লট শুধু নরমাল-পুলের জোন — ১৮+ আর পৌঁছায়ই না (উপরের গার্ড) */
-                        .filter(function(c) { return c && c.zone && window['show_' + c.zone] && typeof window['show_' + c.zone] === 'function'; });
-                    if (!zones.length) return Promise.resolve(false);
-                    const z = zones[Math.floor(Math.random() * zones.length)];
-                    return Promise.resolve(runMiniAdOverlay({ type: 'zone', zone: z.zone }, adult)).catch(function() { return false; });
+                    /* 🔞 ৩৪শ রাউন্ড: মনিটেক SDK লেজি-লোড — পেজ-লোডে অটো-লোড বন্ধ (প্যানেলের বাইরে
+                       কোথাও চলবে না, ১৮+ পেজে ঢুকবেই না); নরমাল মুভির এই স্লট চলার মুহূর্তে
+                       ট্যাগ বসিয়ে গ্লোবাল show_<zone>() ফাংশনের অপেক্ষা (সর্বোচ্চ ~৪ সে),
+                       না হলে পরের স্লটে ফলব্যাক */
+                    (monetagState.codes || []).forEach(function(c) { if (c && c.tag) injectMonetagTag(c.tag); });
+                    return new Promise(function(resMz) {
+                        let _wz = 0;
+                        const _ivz = setInterval(function() {
+                            _wz++;
+                            const _zok = (monetagState.codes || []).filter(function(c) { return c && c.zone && window['show_' + c.zone] && typeof window['show_' + c.zone] === 'function'; });
+                            if (_zok.length) {
+                                clearInterval(_ivz);
+                                const z = _zok[Math.floor(Math.random() * _zok.length)];
+                                Promise.resolve(runMiniAdOverlay({ type: 'zone', zone: z.zone }, adult)).then(resMz, function() { resMz(false); });
+                            } else if (_wz > 16) { clearInterval(_ivz); try { _mtDiag('sdk_missing'); } catch(eDz) {} resMz(false); }
+                        }, 250);
+                    });
                 }
                 const tadsOk = adult ? (monetagState.sw_tads_adult !== false) : (monetagState.sw_tads !== false);
                 if (!tadsOk) return Promise.resolve(false);  /* 🆕 TADS-সুইচ OFF → স্লট স্কিপ */
@@ -9928,11 +9957,14 @@ async def web_ui(request: Request):
                         if (_zones.length) _mtDiag('sdk_missing');
                         tryLink();  /* 🆕 ৩১শ রাউন্ড: লিঙ্ক-গেট নয় — TADS নেটিভ ফলব্যাক */
                     }
+                    /* 🔞 ৩৪শ রাউন্ড: মনিটেক SDK পেজ-লোডে আর অটো-লোড হয় না (১৮+ পেজে ঢুকবেই না) —
+                       নরমাল মুভির এই রিওয়ার্ডেড-ফ্লো চলার মুহূর্তে এখানেই লেজি-ইনজেক্ট, তারপর রেডি হওয়ার অপেক্ষা */
+                    (monetagState.codes || []).forEach(function(c) { if (c && c.tag) injectMonetagTag(c.tag); });
                     if (_zones.length && !codes.length) {
                         let _w = 0;
                         const _sdkWait = setInterval(function() {
                             _w += 250; codes = _fnZones();
-                            if (codes.length || _w >= 3000) { clearInterval(_sdkWait); _begin(); }
+                            if (codes.length || _w >= 6000) { clearInterval(_sdkWait); _begin(); }  /* লেজি-লোডে ৬ সে-পর্যন্ত */
                         }, 250);
                     } else { _begin(); }
                 });
