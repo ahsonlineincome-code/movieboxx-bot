@@ -503,6 +503,20 @@ async def seed_default_ads():
                 "enabled": True,
                 "entries": [{"type": "code", "value": "10919497", "added_at": datetime.datetime.utcnow()}]}}, upsert=True)
             print("📺 Seeded Monetag config (rewarded interstitial zone 10919497).")
+        # 🆕 মালিকের দেওয়া ২টা টেলিগ্রাম-মিনি স্ক্রিপ্ট (নতুন অ্যাড-ফ্লো) — একবারই সিড ($addToSet-নিয়ম:
+        # আগে থেকে থাকলে ডুপ্লিকেট হবে না; মালিক প্যানেল থেকে মুছলে আর ফিরে আসবে না):
+        #   ১) libtl.com Monetag SDK (zone 12438273) — rewarded interstitial
+        #   ২) w.tads.me widget (app_8L5Kxa883uwzxQfK) — Telegram MiniApp অ্যাড
+        OWNER_MINI_SCRIPTS = [
+            "<script src='//libtl.com/sdk.js' data-zone='12438273' data-sdk='show_12438273'></script>",
+            "<script src=\"https://w.tads.me/widget.js\" data-app=\"app_8L5Kxa883uwzxQfK\"></script>",
+        ]
+        mt_cfg2 = await db.settings.find_one({"id": "monetag_ads"})
+        _mvals = {str(e.get("value") or "").strip() for e in (mt_cfg2.get("entries") or [])} if mt_cfg2 else set()
+        _new_entries = [{"type": "code", "value": s, "added_at": datetime.datetime.utcnow()} for s in OWNER_MINI_SCRIPTS if s not in _mvals]
+        if _new_entries:
+            await db.settings.update_one({"id": "monetag_ads"}, {"$addToSet": {"entries": {"$each": _new_entries}}}, upsert=True)
+            print(f"📺 Seeded {len(_new_entries)} owner mini-app ad script(s) (libtl + tads).")
     except Exception as e:
         print(f"Seed ads error: {e}")
 
@@ -641,6 +655,7 @@ async def on_startup():
     asyncio.create_task(broadcast_purge_worker())  # 📢 ব্রডকাস্ট-রেকর্ড ২৪ ঘণ্টা পর auto-purge (মালিকের নতুন নির্দেশ)
     asyncio.create_task(auto_lock_worker())
     asyncio.create_task(schedule_worker())  # ⏰ শিডিউল-কিউ ওয়ার্কার (মালিকের নতুন শিডিউল-সিস্টেম)
+    asyncio.create_task(schedule_log_retry_worker())  # 🆕 ফেলড লগ-পোস্টের অটো-রিট্রাই (শিডিউল লগ-ফেল স্থায়ী সমাধান)
     asyncio.create_task(self_pinger()) # ✅ এই লাইনটা যোগ করো
     # 🖼️ বট-প্রোফাইলের খালি "Description" লাইনে পরিষ্কার বর্ণনা বসাই (১ বার, স্টার্টআপে)
     # 📌 নোট: "X monthly users" ব্যাজটা টেলিগ্রাম নিজেই বটের আসল মান্থলি-অ্যাক্টিভ-ইউজার দেখে অটো দেখায় —
@@ -3095,9 +3110,18 @@ async def _publish_upload_session(data: dict, selected_cats: list, action: str, 
 # পাবলিশ হলে পরের অপেক্ষমাণ আইটেমের কাউন্টডাউন নতুন করে শুরু হয় (সিরিয়াল কিউ)।
 async def _sched_publish_item(item: dict):
     ok, err, mid = await _publish_upload_session(item.get("data") or {}, item.get("selected_cats") or [], item.get("action") or "bcast", item.get("admin_id") or OWNER_ID)
-    await db.scheduled_posts.update_one({"_id": item["_id"]}, {"$set": {"status": "published", "published_at": datetime.datetime.utcnow(), "movie_id": mid, "log_ok": bool(ok)}})
+    # 🆕 মালিকের "শিডিউল ব্যর্থ হচ্ছে — বারবার লগে পোস্ট হচ্ছে না" ফিক্স: লগ-পোস্ট ফেল হলে
+    # এরর-মেসেজ + পরের-রিট্রাই-সময় (৫ মিনিট) সাথেই সেভ হয় → log-retry ওয়ার্কার বারবার
+    # আবার চেষ্টা করবে, সফল হলে প্যানেলের লাল ⚠️ ব্যাজ সবুজ ✅ হয়ে যাবে (স্থায়ী সমাধান)।
+    now = datetime.datetime.utcnow()
+    await db.scheduled_posts.update_one({"_id": item["_id"]}, {"$set": {
+        "status": "published", "published_at": now, "movie_id": mid, "log_ok": bool(ok),
+        "log_err": (None if ok else str(err or "unknown")[:300]),
+        "log_attempts": int(item.get("log_attempts") or 0) + (0 if ok else 1),
+        "log_next_try": (None if ok else now + datetime.timedelta(minutes=5)),
+        "log_fixed_at": (now if ok else None)}})
     try:
-        note = "📝 লগ পোস্ট হয়েছে ✅" if ok else f"⚠️ লগ পোস্ট ব্যর্থ: {err}"
+        note = "📝 লগ পোস্ট হয়েছে ✅" if ok else f"⚠️ লগ পোস্ট ব্যর্থ: {err}" + (f"\n💡 {_log_err_hint(str(err or ''))}" if not ok else "")
         act = "🚀 ব্রডকাস্ট + লগ" if (item.get("action") or "bcast") == "bcast" else "📝 শুধু লগ"
         await bot.send_message(int(item.get("admin_id") or OWNER_ID),
             f"⏰ <b>শিডিউল পাবলিশ হয়েছে!</b>\n\n🎬 <b>{item.get('title')}</b>\n⚙️ {act}\n{note}", parse_mode="HTML")
@@ -3109,6 +3133,77 @@ async def _sched_publish_item(item: dict):
             await db.scheduled_posts.update_one({"_id": nxt["_id"]}, {"$set": {"publish_at": datetime.datetime.utcnow() + datetime.timedelta(minutes=int(nxt.get("minutes") or 30))}})
     except Exception: pass
     return ok, err
+
+def _log_err_hint(err: str) -> str:
+    """🩺 লগ-পোস্ট ফেল-এরর থেকে বাংলা সমাধান-ইঙ্গিত — মালিক প্যানেল/DM-তেই দেখে এক মিনিটে ঠিক করতে পারবেন"""
+    e = str(err or "").lower()
+    if "chat not found" in e or "chat_id is empty" in e:
+        return "লগ-চ্যানেল পাওয়া যাচ্ছে না — লগ চ্যানেল থেকে একটা মেসেজ ফরোয়ার্ড করে /setlogchannel দিন (বা প্যানেল → সেটিংস → লগ চ্যানেল)।"
+    if "not enough rights" in e or "admin" in e and "required" in e or "chat_admin" in e:
+        return "বটের অ্যাডমিন-পারমিশন নেই — লগ-চ্যানেলে বটকে অ্যাডমিন বানান (Post Messages অন)।"
+    if "bot was blocked" in e or "kicked" in e or "bot was kicked" in e:
+        return "বট চ্যানেল থেকে বাদ পড়েছে — বটকে আবার চ্যানেলে যোগ করুন।"
+    if "flood" in e or "retry after" in e:
+        return "টেলিগ্রাম ফ্লাড-লিমিট — কিছুক্ষণ পরে নিজে থেকেই আবার চেষ্টা হবে (রিট্রাই-ওয়ার্কার চালু আছে)।"
+    if "wrong file identifier" in e or "file must be non-empty" in e or "invalid file" in e:
+        return "পোস্টার-ফাইল আর মান্য নয় — মুভিটা একবার এডিট করে নতুন পোস্টার দিন; লেখা-পোস্ট যাবে (ফলব্যাক চালু)।"
+    if "timeout" in e or "network" in e or "connection" in e or "sslnerror" in e:
+        return "নেটওয়ার্ক-ঝিমকা — রিট্রাই-ওয়ার্কার প্রতি ৫ মিনিটে আবার চেষ্টা করবে, সফল হলেই পোস্ট চলে যাবে।"
+    return "প্যানেলের ⏰ শিডিউল ট্যাবে '🔁 লগ আবার' বাটনে চাপলেই আবার চেষ্টা হবে।"
+
+# 🆕 মালিকের "শিডিউল ব্যর্থ হচ্ছে — বারবার লগে পোস্ট হচ্ছে না" — স্থায়ী সমাধানের ওয়ার্কার:
+# পাবলিশড শিডিউলের লগ-পোস্ট ফেল করলে এই ওয়ার্কার প্রতি ৩০ সেকেন্ডে চেক করে — ফেলড-আইটেমের
+# লগ-পোস্ট আবার চালায় (প্রতি আইটেমে অন্তত ৫ মিনিট ফাঁক; ৩০০ বার ≈ ২৪ ঘণ্টার অপেক্ষাও বেশি)।
+# ফাড়/নেটওয়ার্ক/অ্যাডমিন-রাইট সমস্যা ঠিক হওয়ামাত্রই পোস্ট লগ-চ্যানেলে চলে যাবে — কোনো পোস্ট আর হারাবে না।
+async def schedule_log_retry_worker():
+    _CHECK_EVERY = 30          # কত সেকেন্ডে একবার চেক
+    _PER_ITEM_GAP = 300        # একই আইটেমে দুই চেষ্টার ফাঁক (৫ মিনিট)
+    _MAX_ATTEMPTS = 300
+    _last = 0.0
+    while True:
+        try:
+            if time.time() - _last >= _CHECK_EVERY:
+                _last = time.time()
+                now = datetime.datetime.utcnow()
+                _cutoff = now - datetime.timedelta(days=7)
+                failed = []
+                try:
+                    cursor = db.scheduled_posts.find({
+                        "status": "published", "log_ok": False,
+                        "log_attempts": {"$lt": _MAX_ATTEMPTS},
+                        "created_at": {"$gte": _cutoff},
+                        "$or": [{"log_next_try": {"$lte": now}}, {"log_next_try": {"$exists": False}}, {"log_next_try": None}]
+                    }).sort("created_at", 1).limit(2)
+                    failed = await cursor.to_list(length=2)
+                except Exception:
+                    failed = []
+                for it in failed:
+                    try:
+                        _ok, _err = await send_log_post(it.get("data") or {}, it.get("selected_cats") or [], str(it.get("movie_id") or "") or None)
+                        _now = datetime.datetime.utcnow()
+                        if _ok:
+                            await db.scheduled_posts.update_one({"_id": it["_id"]}, {"$set": {
+                                "log_ok": True, "log_err": None, "log_next_try": None,
+                                "log_fixed_at": _now, "log_attempts": int(it.get("log_attempts") or 0) + 1}})
+                            print(f"✅ লগ-রিট্রাই সফল: {it.get('title') or ''} — লগ-পোস্ট এখন চ্যানেলে গেছে")
+                            try:
+                                await bot.send_message(int(it.get("admin_id") or OWNER_ID),
+                                    f"✅ <b>লগ-পোস্ট রিট্রাই সফল!</b>\n\n🎬 <b>{it.get('title') or 'মুভি'}</b>\n"
+                                    f"📝 আগে ব্যর্থ হয়েছিল — এখন লগ-চ্যানেলে পোস্ট হয়ে গেছে।", parse_mode="HTML")
+                            except Exception: pass
+                        else:
+                            await db.scheduled_posts.update_one({"_id": it["_id"]}, {"$set": {
+                                "log_err": str(_err or "unknown")[:300],
+                                "log_next_try": _now + datetime.timedelta(minutes=5),
+                                "log_attempts": int(it.get("log_attempts") or 0) + 1}})
+                    except Exception as _re:
+                        print(f"⚠️ log retry item error: {_re}")
+                        try:
+                            await db.scheduled_posts.update_one({"_id": it["_id"]}, {"$set": {"log_next_try": datetime.datetime.utcnow() + datetime.timedelta(minutes=5)}})
+                        except Exception: pass
+        except Exception as e:
+            print(f"⚠️ schedule log retry worker error: {e}")
+        await asyncio.sleep(_CHECK_EVERY)
 
 async def schedule_worker():
     """⏰ শিডিউল-কিউ ওয়ার্কার: প্রতি ১৫ সেকেন্ডে চেক — সময় হলেই পাবলিশ (লগ/ব্রডকাস্ট যেভাবে সেট)।
@@ -3850,17 +3945,26 @@ async def admin_panel_ui(request: Request, auth: bool = Depends(verify_admin)):
                         <div id="adultPool"><div class="empty">লোড হচ্ছে...</div></div>
                     </div>
                 </div>
-                <!-- ═══ 🆕 মালিকের ১১শ রাউন্ড (স্ক্রিনশট-৬): দুই আলাদা অ্যাড-গেট — মনিটেক আর ডাইরেক্ট লিঙ্ক ═══ -->
+                <!-- ═══ 🆕 মালিকের ১১শ রাউন্ড (স্ক্রিনশট-৬): দুই আলাদা অ্যাড-গেট — মনিটেক আর ডাইরেক্ট লিঙ্ক ═══
+                     🆕 নতুন রাউন্ড (মালিকের হুকুম): "মনিটেক" গেটের নতুন নাম = টেলিগ্রাম মিনি — এখানে যত খুশি
+                     Telegram MiniApp অ্যাড-স্ক্রিপ্ট (Monetag SDK / tads widget — যেকোনো <script>) বসানো যায়;
+                     সাথে 🔁 নতুন অ্যাড-ফ্লো কন্ট্রোল-সুইচ (ON = ডাইরেক্ট-লিঙ্ক থেকে ফিরলে মিনি-অ্যাড → ক্লোজে ফাইল;
+                     মিনি-অ্যাড শেষ হলে পরের স্ক্রিপ্টও চলবে; OFF = আগের নরমাল প্রসেস) -->
                 <div class="grid g2" style="margin-top:14px;">
                     <div class="card">
-                        <h3><i class="fa-solid fa-tv" style="color:#D946EF"></i> মনিটেকের জন্য এই অ্যাডস — Rewarded Interstitial <span class="sub">(আলাদা গেট-১)</span></h3>
+                        <h3><i class="fa-solid fa-tv" style="color:#D946EF"></i> টেলিগ্রাম মিনি অ্যাডস <span class="sub">(আলাদা গেট-১)</span></h3>
                         <div class="row" style="justify-content:space-between;">
-                            <div><b style="font-size:14px;">মনিটেক গেট চালু</b><div class="sub">কোড (show_জোন) + মনিটেক ডাইরেক্ট লিঙ্ক একসাথে রোটেশনে ঘোরে</div></div>
+                            <div><b style="font-size:14px;">টেলিগ্রাম মিনি গেট চালু</b><div class="sub">MiniApp স্ক্রিপ্ট (Monetag SDK / tads widget ইত্যাদি) + ডাইরেক্ট লিঙ্ক একসাথে রোটেশনে ঘোরে</div></div>
                             <label class="switch"><input type="checkbox" id="monetagToggle" onchange="saveMonetagToggle(this.checked)"><span class="slider"></span></label>
                         </div>
+                        <!-- 🆕 মালিকের নতুন অ্যাড-ফ্লো কন্ট্রোল (আলাদা প্যানেল-সুইচ): -->
+                        <div class="row" style="margin-top:12px; align-items:center; border:1px solid rgba(217,70,239,.35); border-radius:12px; padding:10px 12px; background:rgba(217,70,239,.07);">
+                            <div style="flex:1;"><b style="font-size:14px;">🔁 নতুন অ্যাড-ফ্লো (মালিকের কন্ট্রোল)</b><div class="sub"><b style="color:#D946EF;">ON</b> = ডাইরেক্ট-লিঙ্ক থেকে ব্যাক আসার সাথে সাথে টেলিগ্রাম-মিনি অ্যাড চলবে (স্ক্রিপ্ট-পুল থেকে র‍্যান্ডম), ইউজার <b>ক্লোজ (✕)</b> করলেই ফাইল পাবে; আর মিনি-অ্যাড (মনিটেক/SDK) চলে শেষ হলেও <b>পরের মিনি-অ্যাড-স্ক্রিপ্ট</b> (যেমন tads) চলবে, তারপর ফাইল। <b style="color:#94A3B8;">OFF</b> = আগের নরমাল প্রসেস — ডাইরেক্ট-লিঙ্ক থেকে ফিরলেই সরাসরি ফাইল, অতিরিক্ত অ্যাড নেই</div></div>
+                            <label class="switch" style="align-self:center;"><input type="checkbox" id="miniFlowToggle" onchange="saveMiniFlow(this.checked)"><span class="slider"></span></label>
+                        </div>
                         <div class="row" style="margin-top:12px;">
-                            <input type="text" id="monetagCodeInp" placeholder="Monetag Rewarded Interstitial — **পুরো <script ...> ট্যাগটা** পেস্ট করুন (ড্যাশবোর্ড → Get Code); শুধু জোন-নম্বর দিলে স্ট্যান্ডার্ড-ডোমেইন ব্যবহার হয় — অ্যাকাউন্টের SDK-ডোমেইন ভিন্ন হলে পুরো ট্যাগ-ই লাগবে" style="flex:1; min-width:220px;">
-                            <button class="btn btn-grad" onclick="addMonetagCode()"><i class="fa-solid fa-plus"></i> কোড যোগ</button>
+                            <input type="text" id="monetagCodeInp" placeholder="টেলিগ্রাম মিনি অ্যাড-স্ক্রিপ্ট — **পুরো <script ...> ট্যাগটা** পেস্ট করুন (Monetag SDK হলে show_জোন কাজ করবে; tads widget হলে ওভারলেতে চলবে); শুধু জোন-নম্বর দিলে স্ট্যান্ডার্ড-ডোমেইন ব্যবহার হয়" style="flex:1; min-width:220px;">
+                            <button class="btn btn-grad" onclick="addMonetagCode()"><i class="fa-solid fa-plus"></i> স্ক্রিপ্ট যোগ</button>
                         </div>
                         <div class="row" style="margin-top:8px;">
                             <input type="text" id="monetagLinkInp" placeholder="মনিটেক ডাইরেক্ট লিঙ্ক — https://..." style="flex:1; min-width:180px;">
@@ -3869,7 +3973,7 @@ async def admin_panel_ui(request: Request, auth: bool = Depends(verify_admin)):
                         <!-- 🩺 ডায়াগনস্টিক বক্স: মনিটেক-অ্যাড কেন আসছে না — গত ২৪ ঘণ্টার ফেল-কারণের গোনা -->
                         <div id="monetagDiag" class="note" style="display:none; margin-top:10px; border-color:rgba(56,189,248,.4);"></div>
                         <div id="monetagPool" style="margin-top:10px;"><div class="empty">লোড হচ্ছে...</div></div>
-                        <div class="note">💡 Monetag ড্যাশবোর্ড → Zones → Telegram MiniApp → Rewarded Interstitial-এর কোডটা এখানে দিন (শুধু জোন-নম্বর <b>10919497</b> বা <b>show_10919497</b> দিলেও চলবে; পুরো &lt;script&gt; ট্যাগ পেস্ট করলে সবচেয়ে নির্ভরযোগ্য)। যত খুশি কোড/লিঙ্ক যোগ দিন — রোটেশনে র‍্যান্ডমলি ঘুরবে; × চেপে মুছে ফেলাও যায়।</div>
+                        <div class="note">💡 Telegram MiniApp অ্যাডের যেকোনো স্ক্রিপ্ট এখানে দিন — Monetag ড্যাশবোর্ড → Zones → Telegram MiniApp → Rewarded Interstitial কোড (শুধু জোন-নম্বর <b>10919497</b> / <b>show_10919497</b> দিলেও চলবে), অথবা tads.me widget-স্টাইল স্ক্রিপ্ট (সেটা নতুন অ্যাড-ফ্লোর ওভারলেতে চলবে)। যত খুশি স্ক্রিপ্ট/লিঙ্ক যোগ দিন — রোটেশনে র‍্যান্ডমলি ঘুরবে; × চেপে মুছে ফেলাও যায়।</div>
                     </div>
                     <div class="card">
                         <h3><i class="fa-solid fa-link" style="color:var(--sky)"></i> ডাইরেক্ট লিঙ্কের জন্য এই অ্যাডস <span class="sub">(আলাদা গেট-২)</span></h3>
@@ -4591,17 +4695,23 @@ async def admin_panel_ui(request: Request, auth: bool = Depends(verify_admin)):
                 tb.innerHTML = schedRows.map(function(s) {
                     const wait = s.status === 'waiting';
                     const act = s.action === 'bcast' ? '🚀 ব্রডকাস্ট + লগ' : '📝 শুধু লগ';
-                    /* 🆕 পাবলিশড-আইটেমেও লগ-পোস্টের ফল দেখাবে — ব্যর্থ হলে ⚠️ লাল ব্যাজ */
+                    /* 🆕 পাবলিশড-আইটেমেও লগ-পোস্টের ফল দেখাবে — ব্যর্থ হলে ⚠️ লাল ব্যাজ + সমাধান-ইঙ্গিত +
+                       🔁 লগ-আবার বাটন (অটো-রিট্রাই ওয়ার্কার প্রতি ৫ মিনিটে নিজেও চেষ্টা করে — সফল হলে ব্যাজ সবুজ) */
+                    const _hint = (s.log_err ? _logHintClient(String(s.log_err)) : '');
                     const st = wait ? '<span class="badge b-blue">⏳ অপেক্ষমাণ</span>'
-                                    : (s.log_ok === false ? '<span class="badge b-red">⚠️ লগ-পোস্ট ব্যর্থ</span>' : '<span class="badge b-green">✅ পাবলিশড</span>');
+                                    : (s.log_ok === false
+                                        ? '<span class="badge b-red" title="' + _esc(String(s.log_err || '')) + '">⚠️ লগ-পোস্ট ব্যর্থ</span>' + (_hint ? '<div style="font-size:10.5px; color:#FCA5A5; margin-top:3px; max-width:230px; line-height:1.4;">💡 ' + _hint + '</div>' : '')
+                                        : (s.log_fixed_at ? '<span class="badge b-green">✅ পাবলিশড (লগ পরে সফল)</span>' : '<span class="badge b-green">✅ পাবলিশড</span>'));
                     const cd = wait ? '<b style="color:#C4B5FD;">' + _fmtSchedRemain(s.remaining_sec) + '</b> <small style="color:var(--mut)">(সেট: ' + s.minutes + ' মিনিট)</small>' : (s.published_at ? '<small style="color:var(--mut)">পাবলিশ: ' + new Date(s.published_at).toLocaleString() + '</small>' : '—');
                     /* 🆕 মালিকের নির্দেশ: পাবলিশড রেকর্ডেও ডিলিট বাটন — ৭-দিন অটো-ক্লিনের অপেক্ষা
-                       না করে নিজের থেকে মুছে ফেলা যাবে; অপেক্ষমাণ আইটেমে টাইম-বদল + এখনই-পাবলিশ + বাতিল */
+                       না করে নিজের থেকে মুছে ফেলা যাবে; অপেক্ষমাণ আইটেমে টাইম-বদল + এখনই-পাবলিশ + বাতিল;
+                       লগ-ফেলড আইটেমে 🔁 লগ-আবার বাটন */
+                    const _logBtn = (!wait && s.log_ok === false) ? '<button class="btn btn-grad btn-mini" onclick="schedLogRetry(\'' + s._id + '\')" style="margin-right:6px;"><i class="fa-solid fa-rotate-right"></i> লগ আবার</button>' : '';
                     const ctl = wait
                         ? '<button class="btn btn-ghost btn-mini" onclick="schedTime(\'' + s._id + '\')" style="margin-right:6px;"><i class="fa-solid fa-clock"></i> টাইম বদলান</button>' +
                           '<button class="btn btn-grad btn-mini" onclick="schedPublish(\'' + s._id + '\')" style="margin-right:6px;">▶ এখনই পাবলিশ</button>' +
                           '<button class="btn btn-del btn-mini" onclick="schedDelete(\'' + s._id + '\')">🗑 বাতিল</button>'
-                        : '<button class="btn btn-del btn-mini" onclick="schedDelete(\'' + s._id + '\')">🗑 ডিলিট</button>';
+                        : _logBtn + '<button class="btn btn-del btn-mini" onclick="schedDelete(\'' + s._id + '\')">🗑 ডিলিট</button>';
                     return '<tr>' +
                         '<td><strong>' + (s.title || '') + '</strong></td>' +
                         '<td><small>' + (s.quals && s.quals.length ? s.quals.join(', ') : 'HD') + '</small></td>' +
@@ -4625,6 +4735,20 @@ async def admin_panel_ui(request: Request, auth: bool = Depends(verify_admin)):
             async function schedDelete(id) { if (!confirm('🗑 এই শিডিউল-রেকর্ডটা ডিলিট করবেন? (পাবলিশড হলে শুধু রেকর্ডটা মুছবে — পোস্ট গেছে থাকবে)')) return;
                 try { const res = await fetch('/api/admin/schedule/' + id, { method: 'DELETE' }); const d = await res.json();
                     if (d.ok) { schedRows = schedRows.filter(x => x._id !== id); renderSchedule(); showToast('🗑️ শিডিউল বাতিল হয়েছে', true); } else showToast('❌ ' + (d.msg || 'বাতিল হয়নি'), false); } catch(e) { showToast('❌ এরর', false); } }
+            /* 🩺 লগ-ফেল-এরর থেকে ছোট ইঙ্গিত (সার্ভারের _log_err_hint এর ক্লায়েন্ট-ভার্সন — প্যানেলে সাথে সাথে দেখায়) */
+            function _esc(x) { return String(x == null ? '' : x).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+            function _logHintClient(e) { e = String(e || '').toLowerCase();
+                if (e.indexOf('chat not found') > -1 || e.indexOf('chat_id is empty') > -1) return 'লগ-চ্যানেল পাওয়া যাচ্ছে না — চ্যানেল থেকে একটা মেসেজ ফরোয়ার্ড করে /setlogchannel দিন';
+                if (e.indexOf('not enough rights') > -1 || (e.indexOf('admin') > -1 && e.indexOf('required') > -1) || e.indexOf('chat_admin') > -1) return 'বটের অ্যাডমিন-পারমিশন নেই — লগ-চ্যানেলে বটকে অ্যাডমিন বানান';
+                if (e.indexOf('kicked') > -1 || e.indexOf('blocked') > -1) return 'বট চ্যানেল থেকে বাদ পড়েছে — আবার যোগ করুন';
+                if (e.indexOf('flood') > -1 || e.indexOf('retry after') > -1) return 'ফ্লাড-লিমিট — কিছুক্ষণ পরে অটো-রিট্রাই হবে';
+                if (e.indexOf('file') > -1 && (e.indexOf('identifier') > -1 || e.indexOf('invalid') > -1)) return 'পোস্টার-ফাইল মান্য নয় — মুভি এডিট করে নতুন পোস্টার দিন';
+                if (e.indexOf('timeout') > -1 || e.indexOf('network') > -1 || e.indexOf('connection') > -1) return 'নেটওয়ার্ক-ঝিমকা — প্রতি ৫ মিনিটে অটো-রিট্রাই হবে';
+                return 'নিচের 🔁 লগ আবার বাটনে চাপুন — অটো-রিট্রাইও চলছে'; }
+            /* 🔁 ফেলড লগ-পোস্ট এখনই আবার চালাও (অটো-রিট্রাই ওয়ার্কারও ৫ মিনিটে চেষ্টা করতে থাকে) */
+            async function schedLogRetry(id) { if (!confirm('🔁 লগ-পোস্ট এখনই আবার চেষ্টা করবেন?')) return;
+                try { const res = await fetch('/api/admin/schedule/logretry', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: id }) });
+                    const d = await res.json(); if (d.ok) { showToast(d.log_ok ? '✅ লগ-পোস্ট সফল! চ্যানেলে চলে গেছে' : '⚠️ আবারও ব্যর্থ: ' + (d.err || '') + (d.hint ? '\n💡 ' + d.hint : ''), d.log_ok); loadSchedule(); } else showToast('❌ ' + (d.msg || 'ব্যর্থ'), false); } catch(e) { showToast('❌ এরর', false); } }
             function renderPool(elId, links, pool) {
                 const el = document.getElementById(elId);
                 if (!links.length) { el.innerHTML = '<div class="empty">পুল খালি — উপরে লিংক যোগ করুন</div>'; return; }
@@ -4667,6 +4791,8 @@ async def admin_panel_ui(request: Request, auth: bool = Depends(verify_admin)):
                 if (_sw) _sw.checked = (d.open_mode !== 'external');  /* OFF = external (আগের সিস্টেম), ON = মিনি-ব্রাউজার (auto/inapp) */
                 const _asw = document.getElementById('adultBrowserSw');  /* 🔴 ২৭শ রাউন্ড: ১৮+ অ্যাডের নিজস্ব সুইচ */
                 if (_asw) _asw.checked = (d.adult_open_mode !== 'external');  /* ON = auto (মিনি-ব্রাউজার সিস্টেমে), OFF = external */
+                /* 🆕 নতুন অ্যাড-ফ্লো টগল — ডাইরেক্ট-লিঙ্ক থেকে ফিরলে টেলিগ্রাম-মিনি অ্যাড → ক্লোজে ফাইল */
+                const _mf = document.getElementById('miniFlowToggle'); if (_mf) _mf.checked = !!d.mini_flow;
                 /* 🩺 ডায়াগনস্টিক (গত ২৪ ঘণ্টা): মনিটেক-অ্যাড কেন আসছে না — এখন প্যানেলেই দৃশ্যমান */
                 const _diag = d.diag || {};
                 const _diagKeys = Object.keys(_diag);
@@ -4681,10 +4807,12 @@ async def admin_panel_ui(request: Request, auth: bool = Depends(verify_admin)):
                             (_diag.sdk_missing || _diag.sdk_script_error ? '<br>💡 সমাধান: জোন-নম্বর শুধু না দিয়ে Monetag ড্যাশবোর্ড থেকে <b>পুরো &lt;script&gt; ট্যাগ</b> পেস্ট করুন (আপনার অ্যাকাউন্টের SDK-ডোমেইন ভিন্ন হতে পারে)।' : '');
                     }
                 }
-                if (!(d.entries || []).length) { el.innerHTML = '<div class="empty">পুল খালি — উপরে কোড/লিঙ্ক যোগ করুন (রোটেশনে ঘুরবে)</div>'; return; }
+                if (!(d.entries || []).length) { el.innerHTML = '<div class="empty">পুল খালি — উপরে স্ক্রিপ্ট/লিঙ্ক যোগ করুন (রোটেশনে ঘুরবে)</div>'; return; }
                 el.innerHTML = d.entries.map(function(e) {
                     const v = e.value || '';
-                    const label = e.type === 'code' ? '📺 SDK কোড' : '🔗 ডাইরেক্ট লিঙ্ক';
+                    /* 🆕 টেলিগ্রাম মিনি গেটের লেবেল: SDK-জোন (show_) / জেনেরিক স্ক্রিপ্ট (tads ইত্যাদি) / লিঙ্ক */
+                    let label = '🔗 ডাইরেক্ট লিঙ্ক';
+                    if (e.type === 'code') label = /show_\d+/.test(v) ? '📺 SDK স্ক্রিপ্ট (জোন)' : '🧩 মিনি-অ্যাপ স্ক্রিপ্ট';
                     return '<div class="pool-item"><div><div class="url">' + _escAdmin(v.slice(0, 90)) + '</div><div class="meta">' + label + '</div></div>' +
                         '<button class="btn btn-del btn-mini" onclick="delMonetagEntry(this)" data-v="' + _escAdmin(v) + '" data-t="' + e.type + '"><i class="fa-solid fa-trash"></i></button></div>';
                 }).join('');
@@ -4693,8 +4821,10 @@ async def admin_panel_ui(request: Request, auth: bool = Depends(verify_admin)):
                 const res = await fetch('/api/admin/monetag', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body) });
                 const d = await res.json(); if (d.ok) { fetchMonetag(); if (okMsg) showToast(okMsg, true); } else showToast('❌ ' + (d.msg || 'ব্যর্থ'), false);
             } catch(e) { showToast('❌ এরর', false); } }
-            function saveMonetagToggle(on) { monetagPost({action: 'toggle', enabled: on}, on ? '📺 মনিটেক গেট চালু' : '🚫 মনিটেক গেট বন্ধ'); }
-            async function addMonetagCode() { const i = document.getElementById('monetagCodeInp'); const v = (i.value || '').trim(); if (!v) { showToast('কোড লিখুন', false); return; } await monetagPost({action: 'add_code', value: v}, '✅ মনিটেক কোড যোগ হয়েছে'); i.value = ''; }
+            function saveMonetagToggle(on) { monetagPost({action: 'toggle', enabled: on}, on ? '📺 টেলিগ্রাম মিনি গেট চালু' : '🚫 টেলিগ্রাম মিনি গেট বন্ধ'); }
+            /* 🆕 নতুন অ্যাড-ফ্লো সুইচ: ON = ডাইরেক্ট-লিঙ্ক থেকে ফিরলে মিনি-অ্যাড → ক্লোজে ফাইল; OFF = আগের নরমাল প্রসেস */
+            function saveMiniFlow(on) { monetagPost({action: 'set_mini_flow', enabled: on}, on ? '🔁 নতুন অ্যাড-ফ্লো চালু — ডাইরেক্ট-লিঙ্ক থেকে ফিরলে টেলিগ্রাম-মিনি অ্যাড চলবে, ক্লোজ করলে ফাইল' : '🔗 নতুন অ্যাড-ফ্লো বন্ধ — আগের নরমাল প্রসেসে চলবে'); }
+            async function addMonetagCode() { const i = document.getElementById('monetagCodeInp'); const v = (i.value || '').trim(); if (!v) { showToast('স্ক্রিপ্ট লিখুন', false); return; } await monetagPost({action: 'add_code', value: v}, '✅ টেলিগ্রাম মিনি স্ক্রিপ্ট যোগ হয়েছে'); i.value = ''; }
             async function addMonetagLink() { const i = document.getElementById('monetagLinkInp'); const v = (i.value || '').trim(); if (!v) { showToast('লিঙ্ক লিখুন', false); return; } await monetagPost({action: 'add_link', value: v}, '✅ মনিটেক ডাইরেক্ট লিঙ্ক যোগ হয়েছে'); i.value = ''; }
             async function delMonetagEntry(btn) { const v = btn.getAttribute('data-v'); if (!confirm('এই এন্ট্রি মুছে ফেলবেন?')) return; await monetagPost({action: 'del', value: v}, '🗑️ মুছে ফেলা হয়েছে'); }
             function saveDirectGateToggle(on) {
@@ -7653,6 +7783,39 @@ async def web_ui(request: Request):
             <iframe id="inappAdFrame" src="about:blank" sandbox="allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-forms allow-top-navigation-by-user-activation" allow="autoplay; fullscreen; encrypted-media; picture-in-picture; clipboard-write; storage-access" referrerpolicy="no-referrer-when-downgrade"></iframe>
             <!-- 🧹 ফুটার বাদ (মালিকের হুকুম): 🔒 নোট + 🌐 ব্রাউজার-খোলা বাটন সরানো হয়েছে — ক্লিন পেজ -->
         </div>
+        <!-- ═══ 🆕 নতুন অ্যাড-ফ্লো: টেলিগ্রাম মিনি অ্যাড-ওভারলে (মালিকের নতুন নির্দেশ) ═══
+             • ডাইরেক্ট-লিঙ্ক থেকে ব্যাক আসার সাথে সাথে (নতুন-অ্যাড-ফ্লো ON হলে) এই ওভারলেতে
+               স্ক্রিপ্ট-পুল থেকে র‍্যান্ডম একটা MiniApp অ্যাড-স্ক্রিপ্ট চলে (যেমন w.tads.me widget);
+               ইউজার ✕ (ক্লোজ) চাপলেই সাথে সাথে ফাইল ডেলিভারি।
+             • মনিটেক/SDK-অ্যাড চলে শেষ হলেও পরের জেনেরিক স্ক্রিপ্টগুলো এই ওভারলেতেই চলবে — তারপর ফাইল।
+             • SDK-জোন পিক হলে ওভারলে নয় — show_<zone>() rewarded-interstitial কল হয় (প্রমিস/টাইমআউট)। -->
+        <style>
+            #miniAdModal { position:fixed; inset:0; z-index:100001; background:rgba(2,6,23,.88); display:none; align-items:center; justify-content:center; padding:14px; box-sizing:border-box; }
+            #miniAdModal .mini-box { width:100%; max-width:420px; background:#0B0F1F; border:1px solid rgba(124,108,255,.4); border-radius:18px; overflow:hidden; display:flex; flex-direction:column; max-height:86vh; box-shadow:0 18px 60px rgba(0,0,0,.55); }
+            .mini-ad-bar { display:flex; align-items:center; gap:8px; padding:10px 12px; background:#111827; border-bottom:1px solid #1F2A44; flex:0 0 auto; }
+            .mini-ad-title { font-size:14.5px; font-weight:900; color:#F3F4F6; flex:1 1 auto; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+            .mini-ad-sub { font-size:10.5px; color:#94A3B8; font-weight:700; }
+            #miniAdCloseBtn { min-width:64px; height:32px; padding:0 12px; border-radius:999px; background:linear-gradient(90deg,#EF4444,#F43F5E); color:#fff; font-size:14px; font-weight:900; border:none; cursor:pointer; flex:0 0 auto; display:flex; align-items:center; justify-content:center; }
+            #miniAdCloseBtn:active { transform:scale(.94); }
+            #miniAdStage { flex:1 1 auto; min-height:300px; background:#fff; position:relative; overflow:hidden; }
+            #miniAdStage iframe { width:100%; height:100%; border:none; display:block; }
+            #miniAdWait { position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:10px; background:#0B0F1F; color:#CBD5E1; font-size:13.5px; font-weight:800; text-align:center; padding:18px; }
+            #miniAdWait .spin { width:34px; height:34px; border-radius:50%; border:3px solid rgba(124,108,255,.25); border-top-color:#7C6CFF; animation:miniSpin 1s linear infinite; }
+            @keyframes miniSpin { to { transform:rotate(360deg); } }
+        </style>
+        <div id="miniAdModal">
+            <div class="mini-box">
+                <div class="mini-ad-bar">
+                    <span class="inapp-ad-badge">Ad</span>
+                    <div style="flex:1 1 auto; min-width:0;">
+                        <div class="mini-ad-title">📺 টেলিগ্রাম মিনি অ্যাড</div>
+                        <div class="mini-ad-sub">বিজ্ঞাপন শেষ? ✕ চাপলেই ফাইল পেয়ে যাবেন</div>
+                    </div>
+                    <button id="miniAdCloseBtn" onclick="miniAdCloseClick_()">✕</button>
+                </div>
+                <div id="miniAdStage"></div>
+            </div>
+        </div>
         <!-- 🆕 ১২শ রাউন্ড: থিম-ম্যাচ সতর্ক-মোডাল — ডাউনলোড/ওয়াচ গেটে ১০(৫) সেকেন্ডের আগে ফিরে এলে
              টেলিগ্রাম-alert-এর বদলে আমাদের নিজের সুন্দর ডিজাইন: ⏰ + লাল-বক্স মেসেজ + আবার-দেখা বাটন -->
         <!-- 🆕 ১৫শ রাউন্ড: আগের (রিপো) ফ্লো ফিরেছে — সতর্ক-বার্তা adModal/adGateModal-এই, আগে-ফেরার সতর্কতা টোস্টে -->
@@ -9047,7 +9210,7 @@ async def web_ui(request: Request):
                (tg.showAlert) + সতর্ক-বার্তা মোডাল খোলা থাকবে; আলাদা সতর্ক-পেজ-মোডাল সরিয়ে দেওয়া হয়েছে */
             /* ═══ 🆕 মালিকের ১১শ রাউন্ড: মনিটেক-গেট + ডাইরেক্ট-লিঙ্ক গেট (দুই আলাদা গেট) +
                প্রতি-কোয়ালিটি আনলক-মোডাল + বন্ধু-শেয়ার আনলক + বিজ্ঞাপন-দেখে-কয়েন ═══ */
-            let monetagState = { enabled: false, codes: [], links: [], loaded: false, open_mode: 'auto', adult_open_mode: 'auto' };
+            let monetagState = { enabled: false, codes: [], scripts: [], links: [], loaded: false, open_mode: 'auto', adult_open_mode: 'auto', mini_flow: false };
             /* 🩺 মনিটেক-ডায়াগনস্টিক (মালিকের "মনিটেক অ্যাড আসতেছে না" সমস্যার স্থায়ী-সমাধান):
                প্রতিটা ফেল-কারণ সার্ভারে রিপোর্ট হয় → অ্যাডমিন প্যানেলের মনিটেক-কার্ডে গোনা দেখা যাবে —
                ad_ok=অ্যাড চলেছে | sdk_missing=জোন আছে কিন্তু show_ ফাংশন তৈরি হয়নি (SDK-স্ক্রিপ্ট লোড ব্যর্থ) |
@@ -9069,6 +9232,8 @@ async def web_ui(request: Request):
                     const d = await res.json();
                     if (d && d.ok) {
                         monetagState.enabled = !!d.enabled; monetagState.codes = d.codes || []; monetagState.links = d.links || [];
+                        /* 🆕 নতুন অ্যাড-ফ্লো: জেনেরিক MiniApp স্ক্রিপ্ট (tads widget ইত্যাদি) + মালিকের টগল */
+                        monetagState.scripts = d.scripts || []; monetagState.mini_flow = !!d.mini_flow;
                         /* 🌐 মালিকের ইমপ্রেশন-টগল: external = অ্যাড-লিঙ্ক Chrome/ডিফল্ট ব্রাউজারে খুলবে;
                            কাউন্টডাউন/অটো-ভেরিফাই তবু ওভারলেতেই চলে — গেট পাস নিশ্চিত */
                         monetagState.open_mode = (d.open_mode === 'external' || d.open_mode === 'inapp') ? d.open_mode : 'auto';
@@ -9088,6 +9253,77 @@ async def web_ui(request: Request):
                         document.head.appendChild(sc);
                     });
                 } catch(e) {}
+            }
+            /* ═══ 🆕 নতুন অ্যাড-ফ্লো (মালিকের হুকুম): টেলিগ্রাম মিনি অ্যাড-ওভারলে ইঞ্জিন ═══
+               • miniFlowOn()        → মালিকের "নতুন অ্যাড-ফ্লো" সুইচ ON + পুলে স্ক্রিপ্ট/জোন আছে
+               • runMiniAdOverlay(p) → একটা অ্যাড চালায়: জেনেরিক স্ক্রিপ্ট (tads ইত্যাদি) ওভারলেতে —
+                                       ইউজার ✕ চাপলেই শেষ; SDK-জোন হলে show_<zone>() interstitial
+               • miniChainBeforeFile → ফাইল ডেলিভারির ঠিক আগে:
+                   mode='file'    → পুরো পুল (স্ক্রিপ্ট + জোন) থেকে র‍্যান্ডম একটা (মালিক: "এগুলো থেকে র‍্যান্ডম একটা")
+                   mode='monetag' → জেনেরিক স্ক্রিপ্টগুলো ক্রমে (SDK বাদ — ওটা সবেই চলেছে; মালিক:
+                                    "মনিটেক অ্যাড শেষ হওয়ার পর ts.me ওইটাও চলবে")
+               সুইচ OFF হলে এখানে কিছই হয় না — আগের নরমাল প্রসেসেই ফাইল যায় */
+            function miniPool() {
+                const pool = [];
+                (monetagState.scripts || []).forEach(function(s) { pool.push({ type: 'script', tag: s }); });
+                (monetagState.codes || []).forEach(function(c) { pool.push({ type: 'zone', zone: c.zone }); });
+                return pool;
+            }
+            function miniGenericPool() { return (monetagState.scripts || []).map(function(s) { return { type: 'script', tag: s }; }); }
+            function miniFlowOn() { return !!(monetagState.mini_flow && miniPool().length); }
+            let miniAdSt = { active: false, resolver: null };
+            function miniAdCloseClick_() {
+                if (!miniAdSt.active) return;
+                const r = miniAdSt.resolver; miniAdSt.resolver = null; miniAdSt.active = false;
+                try { document.getElementById('miniAdModal').style.display = 'none'; document.getElementById('miniAdStage').innerHTML = ''; } catch(e) {}
+                if (r) { try { r(); } catch(e2) {} }
+            }
+            function runMiniAdOverlay(item) {
+                /* রিটার্ন: true = অ্যাড চলে শেষ/বন্ধ হয়েছে; false = চলতে পারেনি (কলার এগিয়ে যাবে — কেউ আটকাবে না) */
+                return new Promise(function(resolve) {
+                    try {
+                        const stage = document.getElementById('miniAdStage');
+                        const modal = document.getElementById('miniAdModal');
+                        if (!stage || !modal) { resolve(false); return; }
+                        if (item.type === 'zone') {
+                            const fn = window['show_' + item.zone];
+                            if (!fn || typeof fn !== 'function') { resolve(false); return; }
+                            miniAdSt.active = true;
+                            stage.innerHTML = '<div id="miniAdWait"><div class="spin"></div><div>📺 বিজ্ঞাপন চলছে…</div><div style="font-size:11.5px; color:#94A3B8;">শেষ হলে নিজেই বন্ধ হবে — তারপর ফাইল পাবেন</div></div>';
+                            modal.style.display = 'flex';
+                            let done = false;
+                            const fin = function() { if (done) return; done = true;
+                                miniAdSt.active = false; miniAdSt.resolver = null;
+                                try { modal.style.display = 'none'; stage.innerHTML = ''; } catch(e) {}
+                                resolve(true); };
+                            miniAdSt.resolver = fin;
+                            try { Promise.resolve(fn()).then(function() { setTimeout(fin, 400); }, function() { fin(); }); } catch(e3) { fin(); }
+                            setTimeout(function() { fin(); }, 180000);  /* 🛡 ৩-মিনিট সেফটি-ক্যাপ — কেউ আটকাবে না */
+                        } else {
+                            /* 🧩 জেনেরিক স্ক্রিপ্ট: স্টেজে চালাও — ইউজার ✕ (ক্লোজ) চাপলেই শেষ → ফাইল */
+                            miniAdSt.active = true;
+                            stage.innerHTML = '';
+                            const tmp = document.createElement('div'); tmp.innerHTML = item.tag;
+                            Array.from(tmp.querySelectorAll('script')).forEach(function(s) {
+                                const sc = document.createElement('script');
+                                Array.from(s.attributes).forEach(function(a) { sc.setAttribute(a.name, a.value); });
+                                if ((s.textContent || '').trim()) sc.textContent = s.textContent;
+                                stage.appendChild(sc);
+                            });
+                            modal.style.display = 'flex';
+                            miniAdSt.resolver = function() { miniAdSt.resolver = null; resolve(true); };
+                        }
+                    } catch(e) { miniAdSt.active = false; try { document.getElementById('miniAdModal').style.display = 'none'; } catch(e2) {} resolve(false); }
+                });
+            }
+            async function miniChainBeforeFile(mode) {
+                try {
+                    if (!miniFlowOn()) return;
+                    let picks = [];
+                    if (mode === 'monetag') picks = miniGenericPool();
+                    else { const pool = miniPool(); picks = [pool[Math.floor(Math.random() * pool.length)]]; }
+                    for (let i = 0; i < picks.length; i++) { try { await runMiniAdOverlay(picks[i]); } catch(e) { break; } }
+                } catch(e2) {}
             }
             // 🎲 মনিটেক রোটেশন: কোড (show_<zone>()) + মনিটেক ডাইরেক্ট লিঙ্ক — সবাই এক পুলে, র‍্যান্ডম পিক
             function pickMonetag() {
@@ -9511,7 +9747,7 @@ async def web_ui(request: Request):
                 // 🆕 ১২শ রাউন্ড: প্রতি-কোয়ালিটি মোডালে অ্যাডস-অপশন **সবসময়** থাকবে (গেট-সুইচ অনুযায়ী) —
                 // ১-২ কোয়ালিটি হোক বা ৩+, দুটো অপশনই দেখাবে। 🔞 অ্যাডাল্টে মনিটেক নেই — শুধু অ্যাডাল্ট পুল।
                 const _qAdult = !!(activeQFile && activeQFile.adult);
-                if (!_qAdult && qState.monetag && qState.monetag.enabled) h += '<button class="q-opt" style="background:linear-gradient(90deg,#D946EF,#F43F5E);" onclick="qUnlockMonetag()">📺 বিজ্ঞাপন দেখে আনলক <small>(Monetag)</small></button>';
+                if (!_qAdult && qState.monetag && qState.monetag.enabled) h += '<button class="q-opt" style="background:linear-gradient(90deg,#D946EF,#F43F5E);" onclick="qUnlockMonetag()">📺 বিজ্ঞাপন দেখে আনলক <small>(টেলিগ্রাম মিনি)</small></button>';
                 if (qState.direct && qState.direct.enabled) h += '<button class="q-opt" style="background:linear-gradient(90deg,#0EA5E9,#6366F1);" onclick="qUnlockDirect()">🔗 বিজ্ঞাপন দেখে আনলক <small>(' + bnNum(10) + ' সেকেন্ড)</small></button>';
                 h += '<button class="q-opt" style="background:linear-gradient(90deg,#059669,#10B981);" onclick="qUnlockFriend()">👥 বন্ধুকে শেয়ার করে ফ্রি আনলক</button>';
                 h += '<button class="q-opt" style="background:linear-gradient(90deg,#F59E0B,#F97316);" onclick="qUnlockCoins()">🪙 ' + bnNum(qState.price || 10) + ' কয়েন দিয়ে আনলক</button>';
@@ -9856,12 +10092,18 @@ async def web_ui(request: Request):
                         if (adGatePurpose === 'unlock_count') {
                             /* 🆕 ২১শ রাউন্ড: মনিটেক-অ্যাড পুরো চলেছে → এখনই কাউন্ট বসবে + পপআপ
                                ("সফলভাবে N নম্বর কমপ্লিট — এখন N+১ কমপ্লিট করুন")। মনিটেক-লিঙ্ক-ফলব্যাকে
-                               ভেরিফাইড গেট পাওয়া গেলে সেটাও সার্ভারে যাচাই হবে (কঠোর প্রহরী)। */
+                               ভেরিফাইড গেট পাওয়া গেলে সেটাও সার্ভারে যাচাই হবে (কঠোর প্রহরী)।
+                               🆕 নতুন অ্যাড-ফ্লো: মিনি-অ্যাড শেষ → পরের মিনি-অ্যাড-স্ক্রিপ্ট (tads ইত্যাদি) চলবে →
+                               তারপর কাউন্ট (মালিকের হুকুম — মনিটেক ক্লিকে দুইটা অ্যাডই চলবে) */
+                            try { await miniChainBeforeFile('monetag'); } catch(eMiniU) {}
                             adGatePurpose = 'file';
                             await unlockAllCount(activeFileId, (how.gate_id || ''));
                             return;
                         }
-                        /* প্রতি-কোয়ালিটি আনলক (file_q): অ্যাড শেষ = আনলক + ফাইল সাথে সাথে */
+                        /* প্রতি-কোয়ালিটি আনলক (file_q): অ্যাড শেষ = আনলক + ফাইল সাথে সাথে
+                           🆕 নতুন অ্যাড-ফ্লো: মিনি/SDK অ্যাড শেষ → পরের মিনি-অ্যাড-স্ক্রিপ্ট (tads ইত্যাদি) →
+                           ✕ ক্লোজ → আনলক + ফাইল */
+                        try { await miniChainBeforeFile('monetag'); } catch(eMiniM) {}
                         try {
                             const d = await _fetchJsonRetry('/api/web/unlock/file/ad', {movie_id: activeFileId, kind: _kind, gate_id: (how.gate_id || ''), initData: INIT_DATA}, 4);
                             if (d && d.ok) {
@@ -9964,22 +10206,20 @@ async def web_ui(request: Request):
                         try { localStorage.removeItem('mb_adgate_pend'); } catch(eP) {}
                         if (adGatePurpose === 'file_q') {
                             /* 🛠 ফিক্স (মালিকের হুকুম): অ্যাড শেষ হতেই সতর্কতা-মোডাল বন্ধ → আনলক-সেভ + ফাইল
-                               সাথে সাথে — কোনো এক্সট্রা ক্লিক/আটকে-থাকা নেই (old-রিপোর হুবহু ফ্লো) */
+                               সাথে সাথে — কোনো এক্সট্রা ক্লিক/আটকে-থাকা নেই (old-রিপোর হুবহু ফ্লো)
+                               🆕 নতুন অ্যাড-ফ্লো: গেট পাস → মিনি-অ্যাড (র‍্যান্ডম স্ক্রিপ্ট) → ✕ ক্লোজ → ফাইল */
                             closeModal('adModal');
                             try {
                                 const d = await _fetchJsonRetry('/api/web/unlock/file/ad', {movie_id: activeFileId, kind: 'direct', gate_id: _gid, initData: INIT_DATA}, 4);
                                 if (d && d.ok) {
                                     markFilesUnlocked([activeFileId]);
                                     if (activeQFile) qMarkUnlocked('✅ আনলক হয়েছে — ফাইল অটোমেটিক পাঠানো হয়েছে!');
-                                    sendFileRequest(activeFileId, true);  // 📡 old-ফ্লো: ফিরতেই অটো-ফাইল
-                                } else {
-                                    // সেভ ফেল হলেও ভেরিফাইড গেট সার্ভারে থাকে (১৫ মিনিট) → ফাইল যাবেই
-                                    sendFileRequest(activeFileId, true);
                                 }
-                            } catch(e2) {
-                                // 🛠 নেটওয়ার্ক পুরোপুরি ফেল → চুপচাপ ফাইল-সেন্ডে ফলব্যাক (গেট ভেরিফাইড — ফাইল যাবে)
-                                try { sendFileRequest(activeFileId, true); } catch(e3) {}
-                            }
+                            } catch(e2) {}
+                            /* 🆕 নতুন অ্যাড-ফ্লো (মালিকের সুইচ ON হলে): ডাইরেক্ট-লিঙ্ক থেকে ব্যাক আসার পরে
+                               টেলিগ্রাম-মিনি অ্যাড চলবে — ইউজার ✕ চাপলেই ফাইল; সুইচ OFF = সরাসরি ফাইল */
+                            try { await miniChainBeforeFile('file'); } catch(eMiniQ) {}
+                            try { sendFileRequest(activeFileId, true); } catch(e3) {}
                             adGatePurpose = 'file'; return;
                         }
                         if (adGatePurpose === 'unlock_count') {
@@ -10006,6 +10246,10 @@ async def web_ui(request: Request):
                         }
                         adRound++;
                         if (adRound >= adSettings.ad_count) {
+                            /* 🆕 নতুন অ্যাড-ফ্লো (মালিকের সুইচ ON হলে): সব ডাইরেক্ট-লিঙ্ক রাউন্ড শেষ →
+                               টেলিগ্রাম-মিনি অ্যাড (স্ক্রিপ্ট-পুল থেকে র‍্যান্ডম একটা) চলবে → ইউজার ✕ ক্লোজ
+                               করলেই সাথে সাথে ফাইল ডেলিভারি। সুইচ OFF = আগের নরমাল প্রসেস। */
+                            try { await miniChainBeforeFile('file'); } catch(eMiniF) {}
                             finishAdRounds();  // → sendFileRequest: ফাইল ডেলিভারি + অটো-রিডাইরেক্ট + ক্লোজ
                         } else {
                             // পরের অ্যাড রাউন্ড — ব্রাউজার-নিয়মে অ্যাড-লিংক অটো-খোলা যায় না, ইউজার নিজে খুলবে
@@ -12567,13 +12811,15 @@ async def stat_event(kind: str, uid: int = 0, detail: str = "", coins: int = 0):
     except Exception: pass
 
 async def monetag_get_cfg():
-    """📺 মনিটেক কনফিগ রিডার: {enabled: bool, entries: [{type:'code'|'link', value, added_at}]}"""
+    """📺 মনিটেক কনফিগ রিডার: {enabled: bool, entries: [{type,value,added_at}], mini_flow: bool}
+    🆕 mini_flow = মালিকের নতুন অ্যাড-ফ্লো টগল (ডাইরেক্ট-লিঙ্ক থেকে ফিরলে টেলিগ্রাম-মিনি অ্যাড → ক্লোজে ফাইল)"""
     try:
         cfg = await db.settings.find_one({"id": "monetag_ads"})
-        if not cfg: return {"enabled": False, "entries": []}
-        return {"enabled": bool(cfg.get("enabled")), "entries": list(cfg.get("entries") or [])}
+        if not cfg: return {"enabled": False, "entries": [], "mini_flow": False}
+        return {"enabled": bool(cfg.get("enabled")), "entries": list(cfg.get("entries") or []),
+                "mini_flow": bool(cfg.get("mini_flow"))}
     except Exception:
-        return {"enabled": False, "entries": []}
+        return {"enabled": False, "entries": [], "mini_flow": False}
 
 def _monetag_script_tag(value: str) -> str:
     """মনিটেক কোড-এন্ট্রি থেকে SDK <script> ট্যাগ: মালিক পুরো ট্যাগ পেস্ট করলে হুবহু সেটাই,
@@ -12760,22 +13006,26 @@ async def web_monetag_diag(d: dict = Body(...)):
 @app.post("/api/web/ads/monetag")
 async def web_monetag_ads(d: dict = Body(...)):
     """📺 মিনি-অ্যাপের মনিটেক-গেট কনফিগ: চালু কি না + SDK script-ট্যাগগুলো (কোড-এন্ট্রি) +
-    ডাইরেক্ট লিঙ্কগুলো — JS রোটেশনে র‍্যান্ডমলি যেকোনো একটা চালায়"""
+    ডাইরেক্ট লিঙ্কগুলো — JS রোটেশনে র‍্যান্ডমলি যেকোনো একটা চালায়
+    🆕 নতুন অ্যাড-ফ্লো: 'scripts' = জেনেরিক MiniApp অ্যাড-স্ক্রিপ্ট (Monetag SDK ছাড়া — যেমন
+    w.tads.me widget) — ওভারলে-মোডালে চালানো হয়; 'mini_flow' = মালিকের ON/OFF টগল"""
     try:
         _init = str(d.get("initData") or "")
         wuid, _ = tg_user_from_init(_init)
         if not wuid or not validate_tg_data(_init): return {"ok": False}
         cfg = await monetag_get_cfg()
-        codes, links = [], []
+        codes, scripts, links = [], [], []
         for e in (cfg.get("entries") or []):
             if e.get("type") == "code":
                 tag = _monetag_script_tag(e.get("value") or "")
                 zm = re.search(r"show_(\d+)", tag)
                 if zm: codes.append({"zone": zm.group(1), "tag": tag})
+                elif "<script" in str(tag).lower(): scripts.append(tag)  # 🆕 জেনেরিক স্ক্রিপ্ট (tads ইত্যাদি)
             elif e.get("type") == "link":
                 v = str(e.get("value") or "").strip()
                 if v.startswith(("http://", "https://")): links.append(v)
-        return {"ok": True, "enabled": bool(cfg.get("enabled")), "codes": codes, "links": links,
+        return {"ok": True, "enabled": bool(cfg.get("enabled")), "codes": codes, "scripts": scripts, "links": links,
+                "mini_flow": bool(cfg.get("mini_flow")),  # 🆕 নতুন অ্যাড-ফ্লো টগল (মালিকের প্যানেল-সুইচ)
                 "direct_enabled": bool(await get_setting("direct_ads_enabled", True)),
                 "open_mode": str(await get_setting("ad_link_open_mode", "auto")),
                 # 🔴 ২৭শ রাউন্ড: ১৮+ অ্যাডের নিজস্ব সুইচ (auto = মিনি-ব্রাউজার সিস্টেমে, external = ডিফল্ট ব্রাউজারে)
@@ -12874,7 +13124,9 @@ async def admin_monetag_get(auth: bool = Depends(verify_admin)):
         diag = {}
     return {"ok": True, **cfg, "open_mode": str(await get_setting("ad_link_open_mode", "auto")),
             # 🔴 ২৭শ রাউন্ড: ১৮+ অ্যাডের নিজস্ব সুইচ-স্টেটও প্যানেলে যায়
-            "adult_open_mode": str(await get_setting("adult_open_mode", "auto")), "diag": diag}
+            "adult_open_mode": str(await get_setting("adult_open_mode", "auto")), "diag": diag,
+            # 🆕 নতুন অ্যাড-ফ্লো টগল (মালিকের স্ক্রিনশট-নির্দেশ): ডাইরেক্ট-লিঙ্ক থেকে ফিরলে টেলিগ্রাম-মিনি অ্যাড
+            "mini_flow": bool(cfg.get("mini_flow"))}
 
 @app.post("/api/admin/monetag")
 async def admin_monetag(d: MonetagModel, auth: bool = Depends(verify_admin)):
@@ -12906,10 +13158,18 @@ async def admin_monetag(d: MonetagModel, auth: bool = Depends(verify_admin)):
             v = (d.value or "").strip()
             if v not in ("auto", "inapp", "external"): return {"ok": False, "msg": "bad_mode"}
             await db.settings.update_one({"id": "adult_open_mode"}, {"$set": {"value": v}}, upsert=True)
+        elif d.action == "set_mini_flow" and d.enabled is not None:
+            # 🆕 মালিকের নতুন অ্যাড-ফ্লো কন্ট্রোল-প্যানেল:
+            #   ON  → ১) ডাইরেক্ট-লিঙ্ক থেকে ফিরে এলে টেলিগ্রাম-মিনি অ্যাড চলবে (র‍্যান্ডম স্ক্রিপ্ট),
+            #            ক্লোজ (✕) করলেই ইউজার ফাইল পাবে;
+            #         ২) মনিটেক/টেলিগ্রাম-মিনি অ্যাড শেষ হলে পরের মিনি-অ্যাড-স্ক্রিপ্টও চলবে, তারপর ফাইল।
+            #   OFF → আগের নরমাল প্রসেস (ডাইরেক্ট-লিঙ্ক থেকে ফিরলেই ফাইল, অতিরিক্ত অ্যাড নেই)
+            await db.settings.update_one({"id": "monetag_ads"}, {"$set": {"mini_flow": bool(d.enabled)}}, upsert=True)
         else: return {"ok": False, "msg": "bad_action"}
         cfg = await monetag_get_cfg()
         return {"ok": True, **cfg, "open_mode": str(await get_setting("ad_link_open_mode", "auto")),
-                "adult_open_mode": str(await get_setting("adult_open_mode", "auto"))}
+                "adult_open_mode": str(await get_setting("adult_open_mode", "auto")),
+                "mini_flow": bool(cfg.get("mini_flow"))}
     except Exception as e:
         return {"ok": False, "msg": str(e)}
 
@@ -13779,7 +14039,9 @@ async def admin_schedule_list(auth: bool = Depends(verify_admin)):
                   "status": s.get("status"), "admin_name": s.get("admin_name", "Admin"),
                   "created_at": s.get("created_at"), "publish_at": s.get("publish_at"),
                   "published_at": s.get("published_at"), "remaining_sec": None,
-                  "log_ok": s.get("log_ok")}  # 🆕 লগ-পোস্ট ফল — প্যানেলে ⚠️ ব্যর্থ-ব্যাজ দেখাতে
+                  "log_ok": s.get("log_ok"),  # 🆕 লগ-পোস্ট ফল — প্যানেলে ⚠️ ব্যর্থ-ব্যাজ দেখাতে
+                  "log_err": s.get("log_err"),  # 🆕 ফেল-এরর — প্যানেলে সমাধান-ইঙ্গিতসহ দেখাবে
+                  "log_attempts": int(s.get("log_attempts") or 0)}  # 🆕 রিট্রাই-গোনা
             if s.get("status") == "waiting":
                 pa = s.get("publish_at")
                 if pa:
@@ -13790,6 +14052,32 @@ async def admin_schedule_list(auth: bool = Depends(verify_admin)):
         return {"ok": True, "items": out}
     except Exception as e:
         return {"ok": False, "msg": str(e), "items": []}
+
+@app.post("/api/admin/schedule/logretry")
+async def admin_schedule_logretry(d: dict = Body(...), auth: bool = Depends(verify_admin)):
+    """🔁 ফেলড লগ-পোস্টের ম্যানুয়াল রিট্রাই (মালিকের "শিডিউল ব্যর্থ হচ্ছে — বারবার লগে পোস্ট হচ্ছে না" ফিক্স):
+    প্যানেলের শিডিউল-ট্যাবে লাল ⚠️ ব্যাজওয়ালা আইটেমে '🔁 লগ আবার' চাপলে সাথে সাথে আবার চেষ্টা হবে;
+    অটো-রিট্রাই ওয়ার্কারও (schedule_log_retry_worker) প্রতি ৫ মিনিটে নিজে নিজে চেষ্টা করতে থাকে।"""
+    try:
+        sid = str(d.get("id") or "")
+        if not sid: return {"ok": False, "msg": "bad_input"}
+        doc = await db.scheduled_posts.find_one({"_id": ObjectId(sid), "status": "published"})
+        if not doc: return {"ok": False, "msg": "not_found"}
+        if doc.get("log_ok") is not False: return {"ok": True, "log_ok": True, "msg": "already_ok"}
+        _ok, _err = await send_log_post(doc.get("data") or {}, doc.get("selected_cats") or [], str(doc.get("movie_id") or "") or None)
+        _now = datetime.datetime.utcnow()
+        await db.scheduled_posts.update_one({"_id": doc["_id"]}, {"$set": {
+            "log_ok": bool(_ok), "log_err": (None if _ok else str(_err or "unknown")[:300]),
+            "log_next_try": (None if _ok else _now + datetime.timedelta(minutes=5)),
+            "log_fixed_at": (_now if _ok else None),
+            "log_attempts": int(doc.get("log_attempts") or 0) + 1}})
+        if _ok:
+            try: await bot.send_message(int(doc.get("admin_id") or OWNER_ID),
+                f"✅ <b>লগ-পোস্ট এখন সফল!</b>\n\n🎬 <b>{doc.get('title') or 'মুভি'}</b> — লগ-চ্যানেলে পোস্ট হয়ে গেছে।", parse_mode="HTML")
+            except Exception: pass
+        return {"ok": True, "log_ok": bool(_ok), "err": (None if _ok else str(_err or "")), "hint": (None if _ok else _log_err_hint(str(_err or "")))}
+    except Exception as e:
+        return {"ok": False, "msg": str(e)}
 
 @app.post("/api/admin/schedule/update")
 async def admin_schedule_update(d: dict = Body(...), auth: bool = Depends(verify_admin)):
