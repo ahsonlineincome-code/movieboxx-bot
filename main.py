@@ -539,6 +539,16 @@ async def seed_default_ads():
                 await db.settings.update_one({"id": "monetag_ads"}, {"$addToSet": {"adult_entries": {"type": "code", "value": _tads_tag, "added_at": datetime.datetime.utcnow()}}}, upsert=True)
             await db.settings.update_one({"id": "monetag_ads"}, {"$set": {"adult_seed_done": True}}, upsert=True)
             print("🔞 Seeded adult mini-ad pool (tads widget → adult placement 14016).")
+        # 🔞 ৩৩শ রাউন্ড (মালিকের হুকুম — "১৮+ থেকে মনিটেক একবার টোটালি উঠাই ফেলো"): DB-তে আগে থেকে থাকা
+        # ১৮+ পুলের মনিটেক এন্ট্রিগুলো (মনিটেক লিঙ্ক + tads.me ছাড়া সব স্ক্রিপ্ট) স্টার্টআপেই মুছে ফেলা —
+        # ১৮+ পুলে শুধু TADS থাকবে; ১৮+ ডায়রেক্ট-লিঙ্ক পুল (admin links) অক্ষত থাকবে
+        _mtc = await db.settings.find_one({"id": "monetag_ads"})
+        if _mtc:
+            _aents = list(_mtc.get("adult_entries") or [])
+            _keep = [e for e in _aents if str(e.get("type") or "") == "code" and "tads.me" in str(e.get("value") or "").lower()]
+            if len(_keep) != len(_aents):
+                await db.settings.update_one({"id": "monetag_ads"}, {"$set": {"adult_entries": _keep}}, upsert=True)
+                print(f"🔞 ৩৩শ রাউন্ড: ১৮+ পুল থেকে {len(_aents) - len(_keep)}টা মনিটেক-এন্ট্রি মুছে ফেলা হলো (মনিটেক ১৮+ সাপোর্ট করে না)")
         # 🆕 ২৮শ রাউন্ড (মালিকের ফিক্স-হুকুম — "নতুন অ্যাড-ফ্লো কাজ করতেছে না"): আগে mini_flow-এর
         # ডিফল্ট ছিল OFF — প্যানেল-সুইচ না-ছোঁয়া থাকলে মিনি-অ্যাড কোনোদিন চলত না (ডাইরেক্ট-লিঙ্ক থেকে
         # ফিরেই ফাইল চলে যেত)। এবার একবারই চালু (mini_flow_auton মার্কার) — এরপর মালিক প্যানেল-সুইচ
@@ -4078,7 +4088,7 @@ async def admin_panel_ui(request: Request, auth: bool = Depends(verify_admin)):
                          ১৮+ মুভির ডাইরেক্ট-লিঙ্ক/গেট চললে মিনি-অ্যাড এই পুল থেকেই চলবে আর TADS widget
                          হিসেবে Adult Placement ID (Movie Box Adult #14016) ব্যবহার হবে -->
                     <div class="card">
-                        <h3><i class="fa-solid fa-fire" style="color:#ff5d7a"></i> ১৮+ অ্যাডাল্ট মিনি অ্যাডস <span class="sub">(শুধু ১৮+ মুভির জন্য আলাদা)</span></h3>
+                        <h3><i class="fa-solid fa-fire" style="color:#ff5d7a"></i> ১৮+ অ্যাডাল্ট মিনি অ্যাডস <span class="sub">(শুধু TADS — মনিটেক ১৮+ সাপোর্ট করে না)</span></h3>
                         <div class="row" style="margin-top:10px; align-items:center; border:1px solid rgba(255,93,122,.35); border-radius:12px; padding:10px 12px; background:rgba(255,93,122,.07);">
                             <div style="flex:1; min-width:200px;"><b style="font-size:14px;">🎯 TADS Placement (১৮+ অ্যাডাল্ট) ID</b><div class="sub">অ্যাডাল্ট widget-এর আইডি (যেমন: Movie Box Adult → #14016) — ১৮+ মুভির অ্যাডে এই widget চলবে; নরমাল মুভি উপরের কার্ডের ID ব্যবহার করবে</div></div>
                             <input type="text" id="tadsPlacementAdultInp" placeholder="যেমন: 14016" style="width:110px; flex:0 0 auto; text-align:center;">
@@ -4090,15 +4100,11 @@ async def admin_panel_ui(request: Request, auth: bool = Depends(verify_admin)):
                             <label class="switch" style="align-self:center;"><input type="checkbox" id="swTadsAdultToggle" checked onchange="saveSwTadsAdult(this.checked)"><span class="slider"></span></label>
                         </div>
                         <div class="row" style="margin-top:12px;">
-                            <input type="text" id="monetagCodeAdultInp" placeholder="১৮+ মিনি অ্যাড-স্ক্রিপ্ট — **পুরো <script ...> ট্যাগটা** পেস্ট করুন (শুধু ১৮+ মুভিতে চলবে; head-এ টপ-লেভেল লোড হয়)" style="flex:1; min-width:220px;">
-                            <button class="btn btn-grad" onclick="addMonetagCodeAdult()"><i class="fa-solid fa-plus"></i> স্ক্রিপ্ট যোগ</button>
-                        </div>
-                        <div class="row" style="margin-top:8px;">
-                            <input type="text" id="monetagLinkAdultInp" placeholder="১৮+ অ্যাড ডাইরেক্ট লিঙ্ক — https://..." style="flex:1; min-width:180px;">
-                            <button class="btn btn-grad" onclick="addMonetagLinkAdult()"><i class="fa-solid fa-plus"></i> লিঙ্ক যোগ</button>
+                            <input type="text" id="monetagCodeAdultInp" placeholder="১৮+ TADS widget-স্ক্রিপ্ট — **পুরো <script ...> ট্যাগটা** পেস্ট করুন (মনিটেক স্ক্রিপ্ট ১৮+ তে চলবে না)" style="flex:1; min-width:220px;">
+                            <button class="btn btn-grad" onclick="addMonetagCodeAdult()"><i class="fa-solid fa-plus"></i> TADS স্ক্রিপ্ট যোগ</button>
                         </div>
                         <div id="adultMiniPool" style="margin-top:10px;"><div class="empty">লোড হচ্ছে...</div></div>
-                        <div class="note">🔞 এই কার্ডের স্ক্রিপ্ট/লিঙ্ক <b>শুধু ১৮+ মুভিতে</b> চলবে — নরমাল মুভি উপরের কার্ডের পুল ব্যবহার করবে। যত খুশি স্ক্রিপ্ট/লিঙ্ক যোগ দিন — ১৮+ পুলে রোটেশনে র‍্যান্ডমলি ঘুরবে; × চেপে মুছে ফেলাও যায়। ১৮+ পুল খালি হলে নরমাল-পুলের স্ক্রিপ্টে ফলব্যাক হবে — অ্যাড কোনোদিন নষ্ট হবে না।</div>
+                        <div class="note">🔞 <b>৩৩শ রাউন্ড (মালিকের হুকুম):</b> ১৮+ মুভিতে মনিটেক <b>একেবারেই চলবে না</b> — মনিটেক ১৮+ কনটেন্ট সাপোর্ট করে না (অ্যাকাউন্ট-রিস্ক)। ১৮+ এ চলবে শুধু <b>TADS (Adult Placement ID)</b> আর <b>১৮+ ডায়রেক্ট লিংক পুল</b> (উপরের কার্ড)। এই কার্ডে শুধু TADS widget-স্ক্রিপ্ট যোগ করা যায় — মনিটেক স্ক্রিপ্ট/লিঙ্ক সার্ভার এখন ১৮+ পুলে নেবেই না।</div>
                     </div>
                     <div class="card">
                         <h3><i class="fa-solid fa-link" style="color:var(--sky)"></i> ডাইরেক্ট লিঙ্কের জন্য এই অ্যাডস <span class="sub">(আলাদা গেট-২)</span></h3>
@@ -4957,7 +4963,7 @@ async def admin_panel_ui(request: Request, auth: bool = Depends(verify_admin)):
                 /* 🆕 ২৯শ রাউন্ড: নরমাল + ১৮+ দুই পুলই একই রেন্ডার-ফাংশনে */
                 el.innerHTML = _miniPoolHtml(d.entries || []) || '<div class="empty">পুল খালি — উপরে স্ক্রিপ্ট/লিঙ্ক যোগ করুন (রোটেশনে ঘুরবে)</div>';
                 const _ael = document.getElementById('adultMiniPool');
-                if (_ael) _ael.innerHTML = _miniPoolHtml(d.adult_entries || []) || '<div class="empty">১৮+ পুল খালি — উপরে স্ক্রিপ্ট/লিঙ্ক যোগ করুন (খালি হলে নরমাল-পুল চলবে)</div>';
+                if (_ael) _ael.innerHTML = _miniPoolHtml(d.adult_entries || []) || '<div class="empty">১৮+ পুল খালি — শুধু TADS স্ক্রিপ্ট যোগ করুন (১৮+ তে মনিটেক নেই)</div>';
             } catch(e) {} }
             /* 🆕 মিনি-অ্যাড পুল-আইটেমের কমন HTML (label: SDK-জোন / TADS নেটিভ / জেনেরিক স্ক্রিপ্ট / লিঙ্ক) */
             function _miniPoolHtml(entries) {
@@ -4984,8 +4990,8 @@ async def admin_panel_ui(request: Request, auth: bool = Depends(verify_admin)):
             async function addMonetagLink() { const i = document.getElementById('monetagLinkInp'); const v = (i.value || '').trim(); if (!v) { showToast('লিঙ্ক লিখুন', false); return; } await monetagPost({action: 'add_link', value: v}, '✅ মনিটেক ডাইরেক্ট লিঙ্ক যোগ হয়েছে'); i.value = ''; }
             async function delMonetagEntry(btn) { const v = btn.getAttribute('data-v'); if (!confirm('এই এন্ট্রি মুছে ফেলবেন?')) return; await monetagPost({action: 'del', value: v}, '🗑️ মুছে ফেলা হয়েছে'); }
             /* 🆕 ২৯শ রাউন্ড: ১৮+ অ্যাডাল্ট-পুলের আলাদা ম্যানেজার (নরমাল পুল থেকে সম্পূর্ণ আলাদা ডেটা) */
-            async function addMonetagCodeAdult() { const i = document.getElementById('monetagCodeAdultInp'); const v = (i.value || '').trim(); if (!v) { showToast('স্ক্রিপ্ট লিখুন', false); return; } await monetagPost({action: 'add_code_adult', value: v}, '✅ ১৮+ মিনি স্ক্রিপ্ট যোগ হয়েছে'); i.value = ''; }
-            async function addMonetagLinkAdult() { const i = document.getElementById('monetagLinkAdultInp'); const v = (i.value || '').trim(); if (!v) { showToast('লিঙ্ক লিখুন', false); return; } await monetagPost({action: 'add_link_adult', value: v}, '✅ ১৮+ অ্যাড লিঙ্ক যোগ হয়েছে'); i.value = ''; }
+            async function addMonetagCodeAdult() { const i = document.getElementById('monetagCodeAdultInp'); const v = (i.value || '').trim(); if (!v) { showToast('স্ক্রিপ্ট লিখুন', false); return; } await monetagPost({action: 'add_code_adult', value: v}, '✅ ১৮+ TADS স্ক্রিপ্ট যোগ হয়েছে'); i.value = ''; }
+            /* 🔞 ৩৩শ রাউন্ড: addMonetagLinkAdult বাদ — ১৮+ তে মনিটেক লিঙ্ক আর নেওয়া হয় না (সার্ভারও রিজেক্ট করে) */
             async function delMonetagEntryAdult(btn) { const v = btn.getAttribute('data-v'); if (!confirm('এই ১৮+ এন্ট্রি মুছে ফেলবেন?')) return; await monetagPost({action: 'del_adult', value: v}, '🗑️ মুছে ফেলা হয়েছে'); }
             /* 🆕 TADS Widget placement সেভ — tads.ads.init({placement}) নেটিভ fullscreen-অ্যাডের জন্য */
             async function saveTadsPlacement() { const i = document.getElementById('tadsPlacementInp'); const v = (i.value || '').trim();
@@ -5380,10 +5386,23 @@ async def get_recent_movies():
 # ==========================================
 MORE_CONTENT_TOTAL = 100   # মিক্স-লিস্টে মোট কতটা মুভি যাবে (মালিকের নির্দেশ: টোটাল ১০০টা)
 
-async def _more_mixed_rows(exclude_title: str = "", n: int = MORE_CONTENT_TOTAL):
-    """সব ক্যাটাগরি মিলিয়ে র‍্যান্ডম nটা মুভি — টাইটেল-ডুপ ছাড়া, ১৮+ বাদ, বর্তমান মুভি বাদ
-    ($sample = র‍্যান্ডম বাছাই; $group = একই টাইটেল লিস্টে একবারই; $addToSet = ওই টাইটেলের সব কোয়ালিটি)"""
-    match = {"$nor": ADULT_MATCH_OR}
+async def _more_mixed_rows(exclude_title: str = "", n: int = MORE_CONTENT_TOTAL, adult_hint: bool = False):
+    """🎲 ৩৩শ রাউন্ড (মালিকের হুকুম — "১৮+ পোস্টারের সাজেস্টে শুধু ১৮+ কনটেন্ট; হিন্দি ডাব/বাংলা-টাংলা এসব আসবে না"):
+    • ১৮+ মুভি খুললে নিচের মিক্স-লিস্টে থাকবে শুধু ১৮+ মুভি (বর্তমান মুভিটা বাদ) — নরমাল ক্যাটাগরির কিছুই আসবে না।
+    • নরমাল মুভির লিস্টে (আগের নিয়মই) কোনো ১৮+ মুভি আসবে না — দুই জগৎ সম্পূর্ণ আলাদা।
+    ১৮+ কি না সার্ভার নিজে টাইটেল দিয়ে ডাটাবেজ থেকে বের করে (ক্লায়েন্টের adult_hint শুধু ফলব্যাক —
+    টাইটেল ডাটাবেজে না পাওয়া গেলে)। ($sample = র‍্যান্ডম বাছাই; $group = একই টাইটেল লিস্টে একবারই)"""
+    _is18 = bool(adult_hint)
+    if exclude_title:
+        try:
+            _doc = await db.movies.find_one({"title": exclude_title}, {"categories": 1, "title": 1})
+            if _doc: _is18 = is_adult_movie(_doc)
+        except Exception:
+            pass
+    if _is18:
+        match = {"$or": ADULT_MATCH_OR}   # 🔞 ১৮+ পোস্টার → শুধু ১৮+ কনটেন্ট
+    else:
+        match = {"$nor": ADULT_MATCH_OR}  # নরমাল পোস্টার → ১৮+ বাদ (আগের নিয়ম)
     if exclude_title:
         match["title"] = {"$ne": exclude_title}
     pipeline = [
@@ -5406,10 +5425,10 @@ async def _more_mixed_rows(exclude_title: str = "", n: int = MORE_CONTENT_TOTAL)
     except Exception: return []
 
 @app.get("/api/movies/more")
-async def more_content_movies(title: str = ""):
-    """🆕 ডিটেইলস-পেজের নিচের মিক্স-লিস্টের ডাটা — সব ক্যাটাগরি মিলিয়ে র‍্যান্ডম ১০০টা একসাথে;
-    ফ্রন্টএন্ড ইউজারের স্ক্রল অনুযায়ী ২০টা করে ব্যাচে রেন্ডার করে (ইনফিনিট-লোড)।"""
-    return {"ok": True, "items": await _more_mixed_rows((title or "").strip(), MORE_CONTENT_TOTAL)}
+async def more_content_movies(title: str = "", adult: int = 0):
+    """🎲 ডিটেইলস-পেজের নিচের মিক্স-লিস্টের ডাটা — ১৮+ পোস্টারে শুধু ১৮+ মুভি, নরমাল পোস্টারে
+    নরমাল মুভি (১৮+ বাদ); ফ্রন্টএন্ড ইউজারের স্ক্রল অনুযায়ী ২০টা করে ব্যাচে রেন্ডার করে (ইনফিনিট-লোড)।"""
+    return {"ok": True, "items": await _more_mixed_rows((title or "").strip(), MORE_CONTENT_TOTAL, bool(int(adult or 0)))}
 
 @app.get("/api/admin/movies")
 async def admin_movies(auth: bool = Depends(verify_admin)):
@@ -6365,6 +6384,9 @@ async def web_ui(request: Request):
                 _zm = re.search(r"show_(\d+)", _tag)
                 _is_tads = "tads.me" in _tl
                 _is_mt = bool(_zm) or (not _is_tads and ("monetag" in _tl or "fpyf8.top" in _tl or "sdk.js" in _tl))
+                if _adult and not _is_tads:
+                    continue  # 🔞 ৩৩শ রাউন্ড (মালিকের হুকুম): ১৮+ পুলে মনিটেক একেবারেই নয় — শুধু TADS;
+                              # মনিটেক স্ক্রিপ্ট ১৮+ পুল থেকে head-এও লোড হবে না (সাপোর্ট নেই — রিস্ক)
                 if _is_tads and not _st: continue  # 🆕 TADS-সুইচ OFF → বাদ
                 if _is_mt and not _sm: continue    # 🆕 মনিটেক-সুইচ OFF → বাদ
                 _seen.add(_tl)
@@ -8929,7 +8951,8 @@ async def web_ui(request: Request):
                 setSaveUI(false);
                 // 🆕 আরো কন্টেন্ট রো (মালিকের নতুন নির্দেশ — মিক্স-মোড): ডাউনলোড সেকশনের নিচে ক্যাটাগরি মিক্স করা
                 // র‍্যান্ডম ১০০টা মুভি-কার্ড — একই টাইটেলে বারবার রেন্ডার হলে (স্ট্যাট-আপডেট) আবার ফিচ না করে আগের রো-ই থাকে
-                loadMoreContent(detailTitle(m));
+                /* 🔞 ৩৩শ রাউন্ড: মিক্স-সাজেস্ট ১৮+ হলে শুধু ১৮+ মুভি — সার্ভারকে জানাই */
+                loadMoreContent(detailTitle(m), isAdult);
             }
 
             /* 🆕 আরো কন্টেন্ট লিস্ট v3 (মালিকের নতুন নির্দেশ — মিক্স-মোড): ডাউনলোড-সেকশনের নিচে কোনো
@@ -8944,14 +8967,14 @@ async def web_ui(request: Request):
                 if (__moreObs) { try { __moreObs.disconnect(); } catch(e) {} }
                 __moreObs = null; __moreRendered = 0; __moreBusy = false; __moreEnd = false; __moreItems = [];
             }
-            async function loadMoreContent(title) {
+            async function loadMoreContent(title, adult) {
                 if (!title || __moreFor === title) return;  // একই মুভির রি-রেন্ডারে (স্ট্যাট-আপডেট) আবার ফিচ নয়
                 __moreFor = title;
                 __moreReset();
                 const wrap = document.getElementById('moreContentRows'); if (!wrap) return;
                 wrap.innerHTML = '<div id="mcrSentinel" style="height:1px;"></div>';
                 try {
-                    const res = await fetch('/api/movies/more?title=' + encodeURIComponent(title));
+                    const res = await fetch('/api/movies/more?title=' + encodeURIComponent(title) + (adult ? '&adult=1' : ''));  /* 🔞 ৩৩শ রাউন্ড: ১৮+ হলে শুধু ১৮+ সাজেস্ট */
                     const d = await res.json();
                     __moreItems = (d && d.items) ? d.items.slice(0, MORE_TOTAL) : [];
                 } catch(e) { __moreItems = []; }
@@ -9455,7 +9478,7 @@ async def web_ui(request: Request):
                (tg.showAlert) + সতর্ক-বার্তা মোডাল খোলা থাকবে; আলাদা সতর্ক-পেজ-মোডাল সরিয়ে দেওয়া হয়েছে */
             /* ═══ 🆕 মালিকের ১১শ রাউন্ড: মনিটেক-গেট + ডাইরেক্ট-লিঙ্ক গেট (দুই আলাদা গেট) +
                প্রতি-কোয়ালিটি আনলক-মোডাল + বন্ধু-শেয়ার আনলক + বিজ্ঞাপন-দেখে-কয়েন ═══ */
-            let monetagState = { enabled: false, codes: [], scripts: [], links: [], loaded: false, open_mode: 'auto', adult_open_mode: 'auto', mini_flow: false, tads_placement: '', tads_placement_adult: '', adult_codes: [], adult_scripts: [], adult_links: [], sw_monetag: true, sw_tads: true, sw_tads_adult: true };
+            let monetagState = { enabled: false, codes: [], scripts: [], links: [], loaded: false, open_mode: 'auto', adult_open_mode: 'auto', mini_flow: false, tads_placement: '', tads_placement_adult: '', adult_scripts: [], sw_monetag: true, sw_tads: true, sw_tads_adult: true };  /* 🔞 ৩৩শ রাউন্ড: adult_codes/adult_links বাদ — ১৮+ এ মনিটেক নেই, শুধু TADS-স্ক্রিপ্ট */
             /* 🆕 সার্ভার-ট্রুথ boot-merge (মালিকের "ব্যাক আসার পর ফাইল সাথে সাথে দিচ্ছে" বাগের মূল-ফিক্স):
                আগে পুরো পুল/সুইচ /api/web/ads/monetag fetch-এর উপর নির্ভর করত — fetch একবার ফেল হলে
                (নেটওয়ার্ক/auth) monetagState খালি-ই থেকে যেত আর miniFlowOn() false ধরে মিনি-অ্যাড সাইলেন্ট-স্কিপ
@@ -9468,11 +9491,9 @@ async def web_ui(request: Request):
                         if (p.type === 'zone' && p.zone) monetagState.codes.push({ zone: String(p.zone), tag: '' });
                         else if (p.tag) monetagState.scripts.push(String(p.tag));
                     });
-                    /* 🆕 ২৯শ রাউন্ড: ১৮+ অ্যাডাল্ট-পুলও পেজ-লোডেই বসে — ১৮+ মুভির মিনি-অ্যাড এই পুল থেকে চলবে */
+                    /* 🔞 ৩৩শ রাউন্ড: ১৮+ পুল এখন শুধু TADS-স্ক্রিপ্ট — মনিটেক জোন/লিঙ্ক সার্ভার থেকেই আসে না */
                     (MINI_ADS_SRV.adult_pool || []).forEach(function(p) {
-                        if (!p) return;
-                        if (p.type === 'zone' && p.zone) monetagState.adult_codes.push({ zone: String(p.zone), tag: '' });
-                        else if (p.tag) monetagState.adult_scripts.push(String(p.tag));
+                        if (p && p.tag) monetagState.adult_scripts.push(String(p.tag));
                     });
                     monetagState.mini_flow = !!MINI_ADS_SRV.mini_flow;
                     monetagState.tads_placement = String(MINI_ADS_SRV.tads_placement || '');
@@ -9512,10 +9533,8 @@ async def web_ui(request: Request):
                         monetagState.enabled = !!d.enabled; monetagState.codes = d.codes || []; monetagState.links = d.links || [];
                         /* 🆕 নতুন অ্যাড-ফ্লো: জেনেরিক MiniApp স্ক্রিপ্ট (tads widget ইত্যাদি) + মালিকের টগল */
                         monetagState.scripts = d.scripts || []; monetagState.mini_flow = !!d.mini_flow;
-                        /* 🆕 ২৯শ রাউন্ড: ১৮+ পুল + অ্যাডাল্ট placement-ও ফ্রেশ-ভ্যালুতে আপডেট */
+                        /* 🔞 ৩৩শ রাউন্ড: ১৮+ পুল = শুধু TADS-স্ক্রিপ্ট (মনিটেক জোন/লিঙ্ক সার্ভার আর পাঠায় না) */
                         if (Array.isArray(d.adult_scripts)) monetagState.adult_scripts = d.adult_scripts;
-                        if (Array.isArray(d.adult_codes)) monetagState.adult_codes = d.adult_codes;
-                        if (Array.isArray(d.adult_links)) monetagState.adult_links = d.adult_links;
                         if (typeof d.tads_placement_adult === 'string') monetagState.tads_placement_adult = d.tads_placement_adult;
                         /* 🆕 TADS placement — API-তে না থাকলে সার্ভার-boot-ভ্যালু অক্ষত থাকে */
                         if (typeof d.tads_placement === 'string') monetagState.tads_placement = d.tads_placement;
@@ -9587,8 +9606,8 @@ async def web_ui(request: Request):
             function miniPool(adult) {
                 const pool = [];
                 if (adult) {
-                    (monetagState.adult_codes || []).forEach(function(c) { if (c && c.zone) pool.push({ type: 'zone', zone: c.zone }); });
-                    (monetagState.adult_scripts || []).forEach(function(s) { pool.push({ type: _isTadsTag(s) ? 'tads' : 'script', tag: s }); });
+                    /* 🔞 ৩৩শ রাউন্ড: ১৮+ পুলে শুধু TADS — মনিটেক জোন (adult_codes) পুরোপুরি বাদ */
+                    (monetagState.adult_scripts || []).forEach(function(s) { if (_isTadsTag(s)) pool.push({ type: 'tads', tag: s }); });
                     if (pool.length) return pool.filter(function(it) { return _swItemOk(it, true); });
                 }
                 (monetagState.codes || []).forEach(function(c) { if (c && c.zone) pool.push({ type: 'zone', zone: c.zone }); });
@@ -9748,7 +9767,7 @@ async def web_ui(request: Request):
                     /* 🔞 ৩২শ রাউন্ড (মালিকের হুকুম): ১৮+ কনটেন্টে মনিটেক একেবারেই নয় — সাপোর্ট নেই, অ্যাকাউন্ট-রিস্ক। শুধু TADS। */
                     if (adult) return Promise.resolve(false);
                     if (monetagState.sw_monetag === false) return Promise.resolve(false);  /* 🆕 মনিটেক-সুইচ OFF → স্লট স্কিপ */
-                    const zones = ((adult ? (monetagState.adult_codes || []) : (monetagState.codes || [])) || [])
+                    const zones = (monetagState.codes || [])  /* 🔞 ৩৩শ রাউন্ড: মনিটেক-স্লট শুধু নরমাল-পুলের জোন — ১৮+ আর পৌঁছায়ই না (উপরের গার্ড) */
                         .filter(function(c) { return c && c.zone && window['show_' + c.zone] && typeof window['show_' + c.zone] === 'function'; });
                     if (!zones.length) return Promise.resolve(false);
                     const z = zones[Math.floor(Math.random() * zones.length)];
@@ -13631,22 +13650,19 @@ async def web_monetag_ads(d: dict = Body(...)):
                 if not _sw_mt: continue  # 🆕 মনিটেক-সুইচ OFF → মনিটেক ডায়রেক্ট লিঙ্ক বাদ
                 v = str(e.get("value") or "").strip()
                 if v.startswith(("http://", "https://")): links.append(v)
-        # 🆕 ২৯শ রাউন্ড: ১৮+ অ্যাডাল্ট-পুলও একই ক্লাসিফিকেশন — ১৮+ মুভির মিনি-অ্যাড এই পুল থেকেই চলবে
-        acodes, ascripts, alinks = [], [], []
+        # 🔞 ৩৩শ রাউন্ড (মালিকের হুকুম — "১৮+ থেকে মনিটেক টোটালি উঠাই ফেলো"): ১৮+ পুলে এখন শুধু TADS —
+        # মনিটেক জোন/লিঙ্ক কিছুই মিনি-অ্যাপে যাবে না (মনিটেক ১৮+ কনটেন্ট সাপোর্ট করে না — অ্যাকাউন্ট-রিস্ক);
+        # ascripts = শুধু tads.me widget-স্ক্রিপ্ট, তাও ১৮+ TADS-সুইচ (sw_tads_adult) মেনে
+        acodes, ascripts = [], []
         for e in (cfg.get("adult_entries") or []):
             if e.get("type") == "code":
-                if not _sw_mt: continue
                 tag = _monetag_script_tag(e.get("value") or "")
-                zm = re.search(r"show_(\d+)", tag)
-                if zm: acodes.append({"zone": zm.group(1), "tag": tag})
-                elif "<script" in str(tag).lower() and _sw_script_ok(tag, True): ascripts.append(tag)
-            elif e.get("type") == "link":
-                if not _sw_mt: continue
-                v = str(e.get("value") or "").strip()
-                if v.startswith(("http://", "https://")): alinks.append(v)
+                if "tads.me" not in str(tag).lower(): continue  # মনিটেক/অন্য যেকোনো স্ক্রিপ্ট — ১৮+ তে বাদ
+                if not _sw_tda: continue
+                if "<script" in str(tag).lower(): ascripts.append(tag)
         return {"ok": True, "enabled": bool(cfg.get("enabled")), "codes": codes, "scripts": scripts, "links": links,
-                # 🆕 ১৮+ পুল + অ্যাডাল্ট TADS Widget ID (Movie Box Adult #14016)
-                "adult_codes": acodes, "adult_scripts": ascripts, "adult_links": alinks,
+                # 🔞 ৩৩শ রাউন্ড: ১৮+ এ মনিটেক নেই — শুধু TADS-স্ক্রিপ্ট + Adult Placement ID (জোন/লিঙ্ক-পুল বাদ)
+                "adult_codes": [], "adult_scripts": ascripts,
                 "tads_placement_adult": str(cfg.get("tads_placement_adult") or ""),
                 "mini_flow": bool(cfg.get("mini_flow")),  # 🆕 নতুন অ্যাড-ফ্লো টগল (মালিকের প্যানেল-সুইচ)
                 "tads_placement": str(cfg.get("tads_placement") or ""),  # 🆕 TADS Widget placement (fullscreen-অ্যাডের জন্য)
@@ -13815,16 +13831,15 @@ async def admin_monetag(d: MonetagModel, auth: bool = Depends(verify_admin)):
             await db.settings.update_one({"id": "monetag_ads"}, {"$addToSet": {"entries": {"type": "link", "value": v, "added_at": datetime.datetime.utcnow()}}}, upsert=True)
         elif d.action == "del":
             await db.settings.update_one({"id": "monetag_ads"}, {"$pull": {"entries": {"value": d.value}}}, upsert=True)
-        # 🆕 ২৯শ রাউন্ড (মালিকের হুকুম): ১৮+ অ্যাডাল্ট-পুলের আলাদা ম্যানেজার — নরমাল পুল থেকে সম্পূর্ণ আলাদা;
-        # ১৮+ মুভির মিনি-অ্যাড শুধু এই পুল থেকেই চলবে (পুল খালি হলে নরমাল-পুলে ফলব্যাক)
+        # 🔞 ৩৩শ রাউন্ড (মালিকের হুকুম): ১৮+ পুলে এখন শুধু TADS — মনিটেক স্ক্রিপ্ট/লিঙ্ক ঢুকতে পারবেই না
+        # (মনিটেক ১৮+ কনটেন্ট সাপোর্ট করে না — অ্যাকাউন্ট-রিস্ক); ১৮+ ডায়রেক্ট লিঙ্ক আলাদা পুল-কার্ডে যায়
         elif d.action == "add_code_adult":
             v = (d.value or "").strip()
-            if not re.search(r"\d{6,}", v) and "<script" not in v.lower(): return {"ok": False, "msg": "bad_code"}
+            if "<script" not in v.lower() or "tads.me" not in v.lower():
+                return {"ok": False, "msg": "১৮+ পুলে শুধু TADS widget-স্ক্রিপ্ট যাবে — মনিটেক ১৮+ সাপোর্ট করে না"}
             await db.settings.update_one({"id": "monetag_ads"}, {"$addToSet": {"adult_entries": {"type": "code", "value": v, "added_at": datetime.datetime.utcnow()}}}, upsert=True)
         elif d.action == "add_link_adult":
-            v = (d.value or "").strip()
-            if not v.startswith(("http://", "https://")): return {"ok": False, "msg": "bad_url"}
-            await db.settings.update_one({"id": "monetag_ads"}, {"$addToSet": {"adult_entries": {"type": "link", "value": v, "added_at": datetime.datetime.utcnow()}}}, upsert=True)
+            return {"ok": False, "msg": "১৮+ তে মনিটেক লিঙ্ক চলবে না — লিঙ্কটা 'অ্যাডাল্ট ডাইরেক্ট লিংক পুল'-এ দিন"}
         elif d.action == "del_adult":
             await db.settings.update_one({"id": "monetag_ads"}, {"$pull": {"adult_entries": {"value": d.value}}}, upsert=True)
         elif d.action == "set_open_mode":
