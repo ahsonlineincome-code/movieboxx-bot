@@ -1834,6 +1834,7 @@ async def list_ads_cmd(m: types.Message):
             f"📺 মনিটেক মিনি-অ্যাড: <b>{_on_t if _mt.get('sw_monetag', True) else _off_t}</b> (/swmonetag on|off)\n"
             f"🎯 TADS (টিএস) মিনি-অ্যাড নরমাল: <b>{_on_t if _mt.get('sw_tads', True) else _off_t}</b> (/swtads on|off)\n"
             f"🎯 TADS (টিএস) মিনি-অ্যাড ১৮+: <b>{_on_t if _mt.get('sw_tads_adult', True) else _off_t}</b> (/swtadsadult on|off)\n"
+            f"🎲 মিনি-অ্যাড রোটেশন: ফাইলের আগে মনিটেক+TADS দুটোই চলে — কে আগে সেটা প্রতি ইউজারে পাল্টায়; ১৮+ এ বেশিরভাগ TADS, প্রতি ৩ বারে ১ বার মনিটেক\n"
             f"📢 ব্রডকাস্ট অটো-ডিলিট: <b>{bdel_text}</b>\n\n"
             f"<i>কমান্ড: /addlink, /dellink, /addadultlink, /setadcount, /setadwait, /setwatchwait, /watchgate, /swmonetag, /swtads, /swtadsadult, /setbcastdel</i>\n\n"
             f"<i>💡 টিপস: ব্যানার ইম্প্রেশন এখন শুধু ইউজারের চোখে আসা ব্যানারেরই গোনা হয় — লুকানো মোডালের "
@@ -4053,6 +4054,7 @@ async def admin_panel_ui(request: Request, auth: bool = Depends(verify_admin)):
                             <div style="flex:1;"><b style="font-size:14px;">🎯 TADS (টিএস) মিনি-অ্যাড চালু — নরমাল</b><div class="sub">নরমাল মুভির TADS widget (Placement ID) — সুইচ <b>OFF</b> করলে নরমাল মুভিতে TADS আর চলবে না (মনিটেক চালু থাকলে মনিটেকই চলবে)</div></div>
                             <label class="switch" style="align-self:center;"><input type="checkbox" id="swTadsToggle" checked onchange="saveSwTads(this.checked)"><span class="slider"></span></label>
                         </div>
+                        <div class="note">🎲 <b>স্মার্ট-রোটেশন (৩১শ রাউন্ড):</b> ডায়রেক্ট-লিঙ্ক গেট থেকে ফিরলে মিনি-অ্যাড ধাপে <b>মনিটেক → TADS — দুটোই</b> চলবে; প্রতি ইউজারের "কোনটা ১ম দেখেছে" সার্ভার মনে রাখে — এবার মনিটেক আগে হলে পরেরবার TADS আগে (একই অ্যাড বারবার = ইমপ্রেশন/CPM কমে, তাই পাল্টানো হয়)। <b>১৮+ মুভিতে:</b> সবসময় TADS (১৮+), প্রতি ৩ বারে ১ বার মনিটেক। মিনি-অ্যাড ধাপে আর কোনো ডায়রেক্ট লিঙ্ক খোলে না — সব নেটিভ অ্যাড অ্যাপের ভিতরেই।</div>
                         <!-- 🆕 TADS Widget placement ID — tads.ads.init({placement}) দিয়ে নেটিভ fullscreen-অ্যাড চালাতে লাগে -->
                         <div class="row" style="margin-top:10px; align-items:center; border:1px solid rgba(56,189,248,.35); border-radius:12px; padding:10px 12px; background:rgba(56,189,248,.07);">
                             <div style="flex:1; min-width:200px;"><b style="font-size:14px;">🎯 TADS Placement (নরমাল মুভি) ID</b><div class="sub">নরমাল মুভির widget-এর আইডি (যেমন: Movie Box → #14015) — নরমাল মুভির অ্যাডে এই widget চলবে; ১৮+ মুভির জন্য পাশের কার্ডের Adult ID ব্যবহার হবে</div></div>
@@ -9732,6 +9734,32 @@ async def web_ui(request: Request):
                     })();
                 });
             }
+            /* ═══ 🆕 ৩১শ রাউন্ড (মালিকের স্মার্ট-রোটেশন — "বেশিরভাগই মনিটেক চলতেছে, টিএস অ্যাড দেখতেছি না") ═══
+               • মিনি-অ্যাড ধাপ এখন সার্ভার-নির্দেশিত ক্রমে চলে: মনিটেক → TADS — দুটোই প্রতিবার, শুধু কে আগে
+                 সেটা প্রতি-ইউজারে পাল্টে যায় (/api/ads/next সার্ভারে মনে রাখে — রিলোডেও হারায় না)।
+                 ফলে একই ইউজার বারবার একই অ্যাড দেখবে না → ইমপ্রেশন ও CPM সুস্থ থাকে।
+               • ১৮+ মুভি: সবসময় TADS (১৮+) আগে — মনিটেক মাঝে মাঝে (প্রতি ৩ বারে ১ বার)।
+               • মিনি-অ্যাড ধাপে ডায়রেক্ট লিঙ্ক কখনো খুলবে না (মালিকের হুকুম): মনিটেক স্লট = নেটিভ SDK জোন,
+                 TADS স্লট = নেটিভ fullscreen → tads-স্ক্রিপ্ট ওভারলে। কোনো স্লটের অ্যাসেট না থাকলে স্কিপ —
+                 কেউ আটকাবে না, ফাইল সবসময় যাবে। */
+            function _mtSlotRun(net, adult) {
+                if (String(net) === 'monetag') {
+                    if (monetagState.sw_monetag === false) return Promise.resolve(false);  /* 🆕 মনিটেক-সুইচ OFF → স্লট স্কিপ */
+                    const zones = ((adult ? (monetagState.adult_codes || []) : (monetagState.codes || [])) || [])
+                        .filter(function(c) { return c && c.zone && window['show_' + c.zone] && typeof window['show_' + c.zone] === 'function'; });
+                    if (!zones.length) return Promise.resolve(false);
+                    const z = zones[Math.floor(Math.random() * zones.length)];
+                    return Promise.resolve(runMiniAdOverlay({ type: 'zone', zone: z.zone }, adult)).catch(function() { return false; });
+                }
+                const tadsOk = adult ? (monetagState.sw_tads_adult !== false) : (monetagState.sw_tads !== false);
+                if (!tadsOk) return Promise.resolve(false);  /* 🆕 TADS-সুইচ OFF → স্লট স্কিপ */
+                return Promise.resolve(runTadsNativeAd(adult)).catch(function() { return false; }).then(function(ran) {
+                    if (ran) return true;
+                    const tags = ((adult ? (monetagState.adult_scripts || []) : (monetagState.scripts || [])) || []).filter(_isTadsTag);
+                    if (!tags.length) return false;
+                    return Promise.resolve(runMiniAdOverlay({ type: 'tads', tag: tags[Math.floor(Math.random() * tags.length)] }, adult)).catch(function() { return false; });
+                });
+            }
             async function miniChainBeforeFile(mode, adult) {
                 adult = !!adult;  /* 🆕 ২৯শ রাউন্ড: ১৮+ মুভি হলে অ্যাডাল্ট-পুল + অ্যাডাল্ট Widget ID */
                 try {
@@ -9740,20 +9768,33 @@ async def web_ui(request: Request):
                        কনফিগ-লোড নিশ্চিত করা হলো (একবারই লোড হয় — দ্বিতীয় কল সাথে সাথে ফেরে) */
                     try { await loadMonetag(); } catch(eLoad) {}
                     if (!miniFlowOn()) return;
+                    /* 🎲 সার্ভার-রোটেশন: ইউজারের শেষ '১ম নেটওয়ার্ক' মনে রেখে এবারের ক্রম দেয় */
+                    let order = null;
+                    try {
+                        const _r = await fetch('/api/ads/next', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ initData: INIT_DATA, adult: adult, mode: String(mode || 'file') }) });
+                        if (_r.ok) { const _d = await _r.json(); if (_d && _d.ok && Array.isArray(_d.order) && _d.order.length) order = _d.order.slice(); }
+                    } catch(eRot) {}
+                    if (mode === 'monetag') {
+                        /* মনিটেক-রিওয়ার্ডেড সবেমাত্র চলেছে → এরপর শুধু TADS স্লট (মনিটেক ডাবল হবে না);
+                           মালিকের হুকুম: "মনিটেক শেষ → টিয়ার্সও চলবে, ওটাও ক্লোজ দিলে ফাইল" */
+                        order = (order || []).filter(function(n) { return String(n) === 'tads'; });
+                        if (!order.length) order = ['tads'];
+                    }
+                    if (order && order.length) {
+                        for (let _oi = 0; _oi < order.length; _oi++) {
+                            try { await _mtSlotRun(order[_oi], adult); } catch(eSlot) {}
+                        }
+                        return;
+                    }
+                    /* 🛡️ সার্ভার-রোটেশন ফেল হলে আগের নিয়ম (পুল-শাফল → যেটা চলে সেটাই) — কেউ আটকাবে না */
                     let picks = [];
                     if (mode === 'monetag') picks = miniGenericPool(adult);
                     else {
-                        /* 🎲 মালিকের হুকুম — রোটেশন/র‍্যান্ডম: পুল শাফল করে একটার পর একটা চেষ্টা —
-                           যেটা আসলেই চলল (ওভারলে/SDK-অ্যাড) সেটাই; SDK-লোড-ফেল হলে পরেরটা চলবে,
-                           কেউ না চললে ফাইল সরাসরি — কেউ আটকাবে না */
                         const pool = miniPool(adult);
                         for (let i = pool.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); const t = pool[i]; pool[i] = pool[j]; pool[j] = t; }
                         picks = pool;
                     }
                     if (mode === 'monetag') {
-                        /* মনিটেক-মোড: মনিটেক/SDK-অ্যাড শেষ হওয়ার পর বাকি সব জেনেরিক মিনি-অ্যাড-স্ক্রিপ্ট
-                           (tads widget ইত্যাদি) ক্রমে চলবে — মালিকের হুকুম: "মনিটেক শেষ → টিয়ার্সও চলবে,
-                           ওটাও ক্লোজ দিলে ফাইল" — প্রতিটা চলে শেষ না হলে পরেরটা যাবে না */
                         for (let i = 0; i < picks.length; i++) { try { await runMiniAdOverlay(picks[i], adult); } catch(e) { break; } }
                     } else {
                         for (let i = 0; i < picks.length; i++) {
@@ -9833,15 +9874,16 @@ async def web_ui(request: Request):
                             );
                         } catch(e) { if (!settled) { settled = true; _cleanup(); tryCode(); } }
                     }
+                    /* 🆕 ৩১শ রাউন্ড (মালিকের হুকুম — "টেলিগ্রাম মিনি অ্যাপে ক্লিক করলে ডায়রেক্ট লিঙ্ক ওপেন হয়,
+                       এটা কেন হবে?"): মনিটেক SDK না চললে আর মনিটেক-লিঙ্ক-গেট (ডায়রেক্ট লিঙ্ক) খোলা হবে না —
+                       TADS (টিএস) নেটিভ অ্যাড চেষ্টা হবে; ওটাও না চললে কলারের নরমাল ডায়রেক্ট-গেট ফলব্যাক
+                       (আগের মতোই — কেউ খালি-হাতে আটকে থাকবে না)। মিনি-অ্যাপের অ্যাড-ধাপ এখন ১০০% নেটিভ। */
                     function tryLink() {
-                        if (!links.length) { reject('no_ad'); return; }
-                        runDirectAdGate(flow || 'file_unlock', movieId || '', function(ok, gateId) {
-                            if (ok) { resolve({how: 'direct', gate_id: gateId}); return; }
-                            /* 🆕 ২২শ রাউন্ড: গেট ফেল/বাতিল → গেট-মোডাল পরিষ্কার বন্ধ, তারপর কলারের
-                               ফলব্যাক (সাধারণ ডাইরেক্ট গেট) — দুই মোডাল একসাথে ঝুলবে না */
-                            try { document.getElementById('adGateModal').style.display = 'none'; } catch(eAb) {}
-                            reject('early');
-                        }, 'monetag');
+                        runTadsNativeAd(false).then(function(ran) {
+                            if (ran) { _mtDiag('tads_ok'); resolve({how: 'tads'}); return; }
+                            _mtDiag('no_entries');
+                            reject('no_ad');
+                        }).catch(function() { reject('no_ad'); });
                     }
                     /* 🩺 SDK-ওয়েট: জোন-এন্ট্রি আছে কিন্তু show_ ফাংশন এখনো তৈরি হয়নি → স্ক্রিপ্ট লোডের
                        জন্য ৩ সেকেন্ধা অপেক্ষা (প্রতি ২৫০ms চেক) — তবু না হলে ডায়াগনস্টিক 'sdk_missing'
@@ -9850,9 +9892,7 @@ async def web_ui(request: Request):
                     function _begin() {
                         if (codes.length) { tryCode(); return; }
                         if (_zones.length) _mtDiag('sdk_missing');
-                        if (links.length) { tryLink(); return; }
-                        _mtDiag('no_entries');
-                        reject('no_ad');
+                        tryLink();  /* 🆕 ৩১শ রাউন্ড: লিঙ্ক-গেট নয় — TADS নেটিভ ফলব্যাক */
                     }
                     if (_zones.length && !codes.length) {
                         let _w = 0;
@@ -10555,10 +10595,10 @@ async def web_ui(request: Request):
                     const _mflow = (adGatePurpose === 'adcoin') ? 'adcoin' : ((adGatePurpose === 'unlock_count') ? 'unlock_all' : 'file_unlock');
                     let how = null;
                     try { how = await runMonetagRewarded(_mflow, activeFileId, activeIsAdult); } catch(eM) { how = null; }
-                    if (how && (how.how === 'code' || how.how === 'direct')) {
+                    if (how && (how.how === 'code' || how.how === 'direct' || how.how === 'tads')) {
                         gateOpening = false;
                         closeModal('adModal');
-                        const _kind = (how.how === 'direct') ? 'direct' : 'monetag';
+                        const _kind = (how.how === 'direct') ? 'direct' : ((how.how === 'tads') ? 'tads' : 'monetag');
                         if (adGatePurpose === 'adcoin') {
                             /* 💰 কয়েন: অ্যাড শেষ হতেই সাথে সাথে +৫ — কোনো অপেক্ষা নেই */
                             try {
@@ -13601,6 +13641,40 @@ async def web_monetag_ads(d: dict = Body(...)):
                 "adult_open_mode": str(await get_setting("adult_open_mode", "auto"))}
     except Exception as e:
         print(f"monetag ads error: {e}"); return {"ok": False}
+
+@app.post("/api/ads/next")
+async def ads_next(d: dict = Body(...)):
+    """🎲 ৩১শ রাউন্ড (মালিকের স্মার্ট-রোটেশন — "এক ইউজার বারবার সেম অ্যাড দেখলে ইমপ্রেশন/CPM কমে যায়"):
+    প্রতি ইউজারের 'কোন নেটওয়ার্ক আগে দেখেছে' সার্ভার মনে রাখে (users collection — রিলোডেও হারায় না):
+    • নরমাল মুভি: ফাইল-ফ্লোর মিনি-অ্যাড ধাপে মনিটেক ও TADS দুটোই চলবে — শুধু কে আগে, সেটা প্রতিবার
+      পাল্টাবে (এবার মনিটেক আগে → পরেরবার TADS আগে → আবার মনিটেক…) — মালিকের ফ্লো: প্রথমবারই মনিটেক আগে।
+    • ১৮+ মুভি: সবসময় TADS (১৮+) আগে — মনিটেক মাঝে মাঝে (প্রতি ৩ বারে ১ বার, users-এ কাউন্টার)।
+    • mode='monetag' (মনিটেক-রিওয়ার্ডেড সবে চলেছে) → শুধু TADS স্লট; রোটেশন-স্টেট নাড়া হয় না।
+    ফেল হলে {"ok": False} — মিনি-অ্যাপ তখন আগের র‍্যান্ডম-পুল নিয়মে চলবে (কেউ আটকাবে না)।"""
+    try:
+        _init = str(d.get("initData") or "")
+        wuid, _ = tg_user_from_init(_init)
+        if not wuid or not validate_tg_data(_init): return {"ok": False}
+        adult = bool(d.get("adult"))
+        _mode = str(d.get("mode") or "file")
+        if adult:
+            u = await db.users.find_one({"user_id": wuid}, {"ad_adult_n": 1})
+            n = int((u or {}).get("ad_adult_n") or 0) + 1
+            # 🔞 মালিকের হুকুম: বেশিরভাগ TADS (১৮+ — অ্যাডাল্ট কনটেন্টে মনিটেক দেয় না); মনিটেক মাঝে মাঝে
+            order = ["tads"] + (["monetag"] if n % 3 == 0 else [])
+            await db.users.update_one({"user_id": wuid}, {"$set": {"ad_adult_n": n}}, upsert=True)
+            return {"ok": True, "adult": True, "order": order}
+        if _mode == "monetag":
+            # মনিটেক-রিওয়ার্ডেড সবেমাত্র চলেছে → এরপর শুধু TADS স্লট (মনিটেক ডাবল হবে না)
+            return {"ok": True, "adult": False, "order": ["tads"]}
+        u = await db.users.find_one({"user_id": wuid}, {"ad_first_net": 1})
+        last = (u or {}).get("ad_first_net") or "tads"
+        nxt = "monetag" if last == "tads" else "tads"
+        # 🎯 দুই নেটওয়ার্কই প্রতিবার চলবে — শুধু কে আগে, সেটা পাল্টাবে (একই অ্যাড বারবার = ইমপ্রেশন কমে)
+        await db.users.update_one({"user_id": wuid}, {"$set": {"ad_first_net": nxt}}, upsert=True)
+        return {"ok": True, "adult": False, "order": [nxt, last]}
+    except Exception as e:
+        print(f"ads/next error: {e}"); return {"ok": False}
 
 async def _adcoin_state(uid: int):
     """💰 বিজ্ঞাপন-দেখে-কয়েন স্টেট: reward / দিনের লিমিট / আজকের কাউন্ট / কুলডাউন হিসাব"""
