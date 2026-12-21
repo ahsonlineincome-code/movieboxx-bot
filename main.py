@@ -1834,7 +1834,7 @@ async def list_ads_cmd(m: types.Message):
             f"📺 মনিটেক মিনি-অ্যাড: <b>{_on_t if _mt.get('sw_monetag', True) else _off_t}</b> (/swmonetag on|off)\n"
             f"🎯 TADS (টিএস) মিনি-অ্যাড নরমাল: <b>{_on_t if _mt.get('sw_tads', True) else _off_t}</b> (/swtads on|off)\n"
             f"🎯 TADS (টিএস) মিনি-অ্যাড ১৮+: <b>{_on_t if _mt.get('sw_tads_adult', True) else _off_t}</b> (/swtadsadult on|off)\n"
-            f"🎲 মিনি-অ্যাড রোটেশন: ফাইলের আগে মনিটেক+TADS দুটোই চলে — কে আগে সেটা প্রতি ইউজারে পাল্টায়; ১৮+ এ বেশিরভাগ TADS, প্রতি ৩ বারে ১ বার মনিটেক\n"
+            f"🎲 মিনি-অ্যাড রোটেশন: ডায়রেক্ট লিঙ্কের পর মাত্র ১টা মিনি-অ্যাড — শেষবার মনিটেক দেখলে এবার TADS, তার উল্টোটা; ১৮+ এ শুধুই TADS (মনিটেক বাদ)\n"
             f"📢 ব্রডকাস্ট অটো-ডিলিট: <b>{bdel_text}</b>\n\n"
             f"<i>কমান্ড: /addlink, /dellink, /addadultlink, /setadcount, /setadwait, /setwatchwait, /watchgate, /swmonetag, /swtads, /swtadsadult, /setbcastdel</i>\n\n"
             f"<i>💡 টিপস: ব্যানার ইম্প্রেশন এখন শুধু ইউজারের চোখে আসা ব্যানারেরই গোনা হয় — লুকানো মোডালের "
@@ -4054,7 +4054,7 @@ async def admin_panel_ui(request: Request, auth: bool = Depends(verify_admin)):
                             <div style="flex:1;"><b style="font-size:14px;">🎯 TADS (টিএস) মিনি-অ্যাড চালু — নরমাল</b><div class="sub">নরমাল মুভির TADS widget (Placement ID) — সুইচ <b>OFF</b> করলে নরমাল মুভিতে TADS আর চলবে না (মনিটেক চালু থাকলে মনিটেকই চলবে)</div></div>
                             <label class="switch" style="align-self:center;"><input type="checkbox" id="swTadsToggle" checked onchange="saveSwTads(this.checked)"><span class="slider"></span></label>
                         </div>
-                        <div class="note">🎲 <b>স্মার্ট-রোটেশন (৩১শ রাউন্ড):</b> ডায়রেক্ট-লিঙ্ক গেট থেকে ফিরলে মিনি-অ্যাড ধাপে <b>মনিটেক → TADS — দুটোই</b> চলবে; প্রতি ইউজারের "কোনটা ১ম দেখেছে" সার্ভার মনে রাখে — এবার মনিটেক আগে হলে পরেরবার TADS আগে (একই অ্যাড বারবার = ইমপ্রেশন/CPM কমে, তাই পাল্টানো হয়)। <b>১৮+ মুভিতে:</b> সবসময় TADS (১৮+), প্রতি ৩ বারে ১ বার মনিটেক। মিনি-অ্যাড ধাপে আর কোনো ডায়রেক্ট লিঙ্ক খোলে না — সব নেটিভ অ্যাড অ্যাপের ভিতরেই।</div>
+                        <div class="note">🎲 <b>স্মার্ট-রোটেশন (৩২শ রাউন্ড):</b> ডায়রেক্ট-লিঙ্ক গেট থেকে ফিরলে <b>মাত্র ১টা</b> মিনি-অ্যাড চলবে (মোট ২ অ্যাড — বেশি দিলে ইউজার পালায়): শেষবার মনিটেক দেখে থাকলে এবার TADS, শেষবার TADS হলে এবার মনিটেক — সার্ভার প্রতি ইউজারের আসল হিসাব রাখে (রিলোডেও হারায় না)। ১ম পছন্দের অ্যাড না চললে অন্য নেটওয়ার্ক ফলব্যাক। <b>১৮+ মুভিতে:</b> শুধুই TADS (১৮+) — মনিটেক ১৮+ সাপোর্ট করে না (রিস্ক), পুরোপুরি বাদ। মিনি-অ্যাড ধাপে ডায়রেক্ট লিঙ্ক খোলে না — সব নেটিভ অ্যাড অ্যাপের ভিতরেই।</div>
                         <!-- 🆕 TADS Widget placement ID — tads.ads.init({placement}) দিয়ে নেটিভ fullscreen-অ্যাড চালাতে লাগে -->
                         <div class="row" style="margin-top:10px; align-items:center; border:1px solid rgba(56,189,248,.35); border-radius:12px; padding:10px 12px; background:rgba(56,189,248,.07);">
                             <div style="flex:1; min-width:200px;"><b style="font-size:14px;">🎯 TADS Placement (নরমাল মুভি) ID</b><div class="sub">নরমাল মুভির widget-এর আইডি (যেমন: Movie Box → #14015) — নরমাল মুভির অ্যাডে এই widget চলবে; ১৮+ মুভির জন্য পাশের কার্ডের Adult ID ব্যবহার হবে</div></div>
@@ -9734,16 +9734,19 @@ async def web_ui(request: Request):
                     })();
                 });
             }
-            /* ═══ 🆕 ৩১শ রাউন্ড (মালিকের স্মার্ট-রোটেশন — "বেশিরভাগই মনিটেক চলতেছে, টিএস অ্যাড দেখতেছি না") ═══
-               • মিনি-অ্যাড ধাপ এখন সার্ভার-নির্দেশিত ক্রমে চলে: মনিটেক → TADS — দুটোই প্রতিবার, শুধু কে আগে
-                 সেটা প্রতি-ইউজারে পাল্টে যায় (/api/ads/next সার্ভারে মনে রাখে — রিলোডেও হারায় না)।
-                 ফলে একই ইউজার বারবার একই অ্যাড দেখবে না → ইমপ্রেশন ও CPM সুস্থ থাকে।
-               • ১৮+ মুভি: সবসময় TADS (১৮+) আগে — মনিটেক মাঝে মাঝে (প্রতি ৩ বারে ১ বার)।
-               • মিনি-অ্যাড ধাপে ডায়রেক্ট লিঙ্ক কখনো খুলবে না (মালিকের হুকুম): মনিটেক স্লট = নেটিভ SDK জোন,
-                 TADS স্লট = নেটিভ fullscreen → tads-স্ক্রিপ্ট ওভারলে। কোনো স্লটের অ্যাসেট না থাকলে স্কিপ —
-                 কেউ আটকাবে না, ফাইল সবসময় যাবে। */
+            /* ═══ 🆕 ৩২শ রাউন্ড (মালিকের ফ্লো — "ডায়রেক্ট লিঙ্কের পর মাত্র ১টা অ্যাড: মনিটেক অথবা TADS, রোটেশনে") ═══
+               • ডায়রেক্ট লিঙ্ক গেট থেকে ফিরলে মাত্র ১টা মিনি-অ্যাড (মোট ২ অ্যাড — বেশি দিলে ইউজার পালায়):
+                 শেষবার মনিটেক দেখে থাকলে এবার TADS, শেষবার TADS হলে এবার মনিটেক — সার্ভার /api/ads/next
+                 প্রতি ইউজারের আসল হিসাব রাখে (রিলোডেও হারায় না); মিনি-অ্যাপ যেটা চলল সেটা রিপোর্ট করে।
+               • ১ম স্লটের অ্যাড আসলেই না চললে (অ্যাসেট/ইনভেন্টরি নেই) তবেই অন্য নেটওয়ার্ক ফলব্যাক —
+                 ইউজার খালি-হাতে ফিরবে না, আবার দুই অ্যাডও চাপা পড়বে না।
+               • 🔞 ১৮+ মুভি: শুধুই TADS (১৮+) — মনিটেক ১৮+ সাপোর্ট করে না (রিস্ক) → পুরোপুরি বাদ।
+               • মিনি-অ্যাড ধাপে ডায়রেক্ট লিঙ্ক কখনো খুলবে না: মনিটেক স্লট = নেটিভ SDK জোন, TADS স্লট =
+                 নেটিভ fullscreen → tads-স্ক্রিপ্ট ওভারলে। কেউ আটকাবে না, ফাইল সবসময় যাবে। */
             function _mtSlotRun(net, adult) {
                 if (String(net) === 'monetag') {
+                    /* 🔞 ৩২শ রাউন্ড (মালিকের হুকুম): ১৮+ কনটেন্টে মনিটেক একেবারেই নয় — সাপোর্ট নেই, অ্যাকাউন্ট-রিস্ক। শুধু TADS। */
+                    if (adult) return Promise.resolve(false);
                     if (monetagState.sw_monetag === false) return Promise.resolve(false);  /* 🆕 মনিটেক-সুইচ OFF → স্লট স্কিপ */
                     const zones = ((adult ? (monetagState.adult_codes || []) : (monetagState.codes || [])) || [])
                         .filter(function(c) { return c && c.zone && window['show_' + c.zone] && typeof window['show_' + c.zone] === 'function'; });
@@ -9781,16 +9784,28 @@ async def web_ui(request: Request):
                         if (!order.length) order = ['tads'];
                     }
                     if (order && order.length) {
+                        /* 🎯 ৩২শ রাউন্ড (মালিকের ফ্লো): মাত্র ১টা মিনি-অ্যাড (ডায়রেক্ট লিঙ্ক + ১ = মোট ২ অ্যাড —
+                           বেশি দিলে ইউজার পালাবে)। order-এর ২য় এন্ট্রি = ফলব্যাক-মাত্র: ১ম স্লটের অ্যাড
+                           আসলেই না চললে (অ্যাসেট/ইনভেন্টরি নেই) তখনই অন্য নেটওয়ার্ক চেষ্টা হবে। */
+                        let played = '';
                         for (let _oi = 0; _oi < order.length; _oi++) {
-                            try { await _mtSlotRun(order[_oi], adult); } catch(eSlot) {}
+                            let ran = false;
+                            try { ran = await _mtSlotRun(order[_oi], adult); } catch(eSlot) { ran = false; }
+                            if (ran) { played = String(order[_oi]); break; }
                         }
+                        if (mode === 'monetag') played = 'monetag';  /* রিওয়ার্ডেড-চেইনে ১ম অ্যাড মনিটেক-ই */
+                        /* 🎲 রিপোর্ট-ব্যাক: সার্ভার আসলে যেটা চলল সেটাই 'শেষ দেখা অ্যাড' মনে রাখবে →
+                           পরেরবার এই ইউজার অন্য নেটওয়ার্ক পাবে (সেম-অ্যাড বারবার = ইমপ্রেশন/CPM কমে) */
+                        try { fetch('/api/ads/next', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ initData: INIT_DATA, mode: 'report', played: played }) }).catch(function(){}); } catch(eRep) {}
                         return;
                     }
                     /* 🛡️ সার্ভার-রোটেশন ফেল হলে আগের নিয়ম (পুল-শাফল → যেটা চলে সেটাই) — কেউ আটকাবে না */
                     let picks = [];
                     if (mode === 'monetag') picks = miniGenericPool(adult);
                     else {
-                        const pool = miniPool(adult);
+                        let pool = miniPool(adult);
+                        /* 🔞 ৩২শ রাউন্ড: ১৮+ ফলব্যাক-পুলেও মনিটেক নেই (সাপোর্ট নেই, রিস্ক) — শুধু TADS-জাতীয় এন্ট্রি */
+                        if (adult) pool = pool.filter(function(p) { return p && (String(p.type) === 'tads' || (p.tag && _isTadsTag(p.tag))); });
                         for (let i = pool.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); const t = pool[i]; pool[i] = pool[j]; pool[j] = t; }
                         picks = pool;
                     }
@@ -10616,7 +10631,9 @@ async def web_ui(request: Request):
                                ভেরিফাইড গেট পাওয়া গেলে সেটাও সার্ভারে যাচাই হবে (কঠোর প্রহরী)।
                                🆕 নতুন অ্যাড-ফ্লো: মিনি-অ্যাড শেষ → পরের মিনি-অ্যাড-স্ক্রিপ্ট (tads ইত্যাদি) চলবে →
                                তারপর কাউন্ট (মালিকের হুকুম — মনিটেক ক্লিকে দুইটা অ্যাডই চলবে) */
-                            try { await miniChainBeforeFile('monetag'); } catch(eMiniU) {}
+                            /* 🆕 ৩২শ রাউন্ড: rewarded-ফলব্যাক হিসেবে TADS-ই চলে গেলে আর ডাবল-TADS নয় — শুধু হিসাব রিপোর্ট */
+                            if (how.how !== 'tads') { try { await miniChainBeforeFile('monetag'); } catch(eMiniU) {} }
+                            else { try { fetch('/api/ads/next', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ initData: INIT_DATA, mode: 'report', played: 'tads' }) }).catch(function(){}); } catch(eRepU) {} }
                             adGatePurpose = 'file';
                             await unlockAllCount(activeFileId, (how.gate_id || ''));
                             return;
@@ -10624,7 +10641,9 @@ async def web_ui(request: Request):
                         /* প্রতি-কোয়ালিটি আনলক (file_q): অ্যাড শেষ = আনলক + ফাইল সাথে সাথে
                            🆕 নতুন অ্যাড-ফ্লো: মিনি/SDK অ্যাড শেষ → পরের মিনি-অ্যাড-স্ক্রিপ্ট (tads ইত্যাদি) →
                            ✕ ক্লোজ → আনলক + ফাইল */
-                        try { await miniChainBeforeFile('monetag'); } catch(eMiniM) {}
+                        /* 🆕 ৩২শ রাউন্ড: rewarded-ফলব্যাক হিসেবে TADS-ই চলে গেলে আর ডাবল-TADS নয় — শুধু হিসাব রিপোর্ট */
+                        if (how.how !== 'tads') { try { await miniChainBeforeFile('monetag'); } catch(eMiniM) {} }
+                        else { try { fetch('/api/ads/next', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ initData: INIT_DATA, mode: 'report', played: 'tads' }) }).catch(function(){}); } catch(eRepM) {} }
                         try {
                             const d = await _fetchJsonRetry('/api/web/unlock/file/ad', {movie_id: activeFileId, kind: _kind, gate_id: (how.gate_id || ''), initData: INIT_DATA}, 4);
                             if (d && d.ok) {
@@ -13644,12 +13663,14 @@ async def web_monetag_ads(d: dict = Body(...)):
 
 @app.post("/api/ads/next")
 async def ads_next(d: dict = Body(...)):
-    """🎲 ৩১শ রাউন্ড (মালিকের স্মার্ট-রোটেশন — "এক ইউজার বারবার সেম অ্যাড দেখলে ইমপ্রেশন/CPM কমে যায়"):
-    প্রতি ইউজারের 'কোন নেটওয়ার্ক আগে দেখেছে' সার্ভার মনে রাখে (users collection — রিলোডেও হারায় না):
-    • নরমাল মুভি: ফাইল-ফ্লোর মিনি-অ্যাড ধাপে মনিটেক ও TADS দুটোই চলবে — শুধু কে আগে, সেটা প্রতিবার
-      পাল্টাবে (এবার মনিটেক আগে → পরেরবার TADS আগে → আবার মনিটেক…) — মালিকের ফ্লো: প্রথমবারই মনিটেক আগে।
-    • ১৮+ মুভি: সবসময় TADS (১৮+) আগে — মনিটেক মাঝে মাঝে (প্রতি ৩ বারে ১ বার, users-এ কাউন্টার)।
-    • mode='monetag' (মনিটেক-রিওয়ার্ডেড সবে চলেছে) → শুধু TADS স্লট; রোটেশন-স্টেট নাড়া হয় না।
+    """🎲 ৩২শ রাউন্ড (মালিকের হুকুম — "ডায়রেক্ট লিঙ্ক + মাত্র ১টা মিনি-অ্যাড, রোটেশনে; সেম অ্যাড বারবার নয়"):
+    প্রতি ইউজারের 'সর্বশেষ কোন নেটওয়ার্কের অ্যাড দেখেছে' সার্ভার মনে রাখে (users collection — রিলোডেও হারায় না):
+    • নরমাল মুভি: ডায়রেক্ট লিঙ্ক থেকে ফিরলে মাত্র ১টা মিনি-অ্যাড — শেষবার মনিটেক দেখে থাকলে এবার TADS,
+      শেষবার TADS দেখে থাকলে এবার মনিটেক (প্রথমবার = মনিটেক)। order-এর ২য় এন্ট্রি = শুধু ফলব্যাক
+      (১ম স্লটের অ্যাড আসলেই না চললে)। যেটা আসলেই চলল, মিনি-অ্যাপ mode='report'-এ জানাবে —
+      সার্ভার সেটাই সেভ করবে (আসল অ্যাডের হিসাব, অনুমান নয়)।
+    • ১৮+ মুভি: শুধুই TADS (১৮+) — মনিটেক ১৮+ কনটেন্ট সাপোর্ট করে না, রিস্ক এড়াতে পুরোপুরি বাদ (৩২শ রাউন্ড)।
+    • mode='monetag' (মনিটেক-রিওয়ার্ডেড সবে চলেছে) → শুধু TADS স্লট; mode='report' → played সেভ।
     ফেল হলে {"ok": False} — মিনি-অ্যাপ তখন আগের র‍্যান্ডম-পুল নিয়মে চলবে (কেউ আটকাবে না)।"""
     try:
         _init = str(d.get("initData") or "")
@@ -13657,21 +13678,22 @@ async def ads_next(d: dict = Body(...)):
         if not wuid or not validate_tg_data(_init): return {"ok": False}
         adult = bool(d.get("adult"))
         _mode = str(d.get("mode") or "file")
+        if _mode == "report":
+            # 🎲 মিনি-অ্যাপ জানালো আসলে কোন নেটওয়ার্কের অ্যাড চলল — সেটাই 'শেষ দেখা অ্যাড' হিসেবে সেভ
+            played = str(d.get("played") or "")
+            if played in ("monetag", "tads"):
+                await db.users.update_one({"user_id": wuid}, {"$set": {"ad_first_net": played}}, upsert=True)
+            return {"ok": True}
         if adult:
-            u = await db.users.find_one({"user_id": wuid}, {"ad_adult_n": 1})
-            n = int((u or {}).get("ad_adult_n") or 0) + 1
-            # 🔞 মালিকের হুকুম: বেশিরভাগ TADS (১৮+ — অ্যাডাল্ট কনটেন্টে মনিটেক দেয় না); মনিটেক মাঝে মাঝে
-            order = ["tads"] + (["monetag"] if n % 3 == 0 else [])
-            await db.users.update_one({"user_id": wuid}, {"$set": {"ad_adult_n": n}}, upsert=True)
-            return {"ok": True, "adult": True, "order": order}
+            # 🔞 ৩২শ রাউন্ড (মালিকের হুকুম): ১৮+ এ মনিটেক একেবারেই নয় (সাপোর্ট নেই — অ্যাকাউন্ট-রিস্ক) — শুধু TADS
+            return {"ok": True, "adult": True, "order": ["tads"]}
         if _mode == "monetag":
             # মনিটেক-রিওয়ার্ডেড সবেমাত্র চলেছে → এরপর শুধু TADS স্লট (মনিটেক ডাবল হবে না)
             return {"ok": True, "adult": False, "order": ["tads"]}
         u = await db.users.find_one({"user_id": wuid}, {"ad_first_net": 1})
         last = (u or {}).get("ad_first_net") or "tads"
         nxt = "monetag" if last == "tads" else "tads"
-        # 🎯 দুই নেটওয়ার্কই প্রতিবার চলবে — শুধু কে আগে, সেটা পাল্টাবে (একই অ্যাড বারবার = ইমপ্রেশন কমে)
-        await db.users.update_one({"user_id": wuid}, {"$set": {"ad_first_net": nxt}}, upsert=True)
+        # 🎯 মাত্র ১টা অ্যাড: শেষবার যেটা দেখেছে তার বিপরীতটা এবার; ২য় এন্ট্রি = ফলব্যাক-মাত্র
         return {"ok": True, "adult": False, "order": [nxt, last]}
     except Exception as e:
         print(f"ads/next error: {e}"); return {"ok": False}
