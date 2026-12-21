@@ -499,10 +499,12 @@ async def seed_default_ads():
         # রোটেশনে র‍্যান্ডমলি ঘুরে ঘুরে চলে; অ্যাডমিন প্যানেল থেকে যত খুশি যোগ/মুছে ফেলা যায়।
         mt_cfg = await db.settings.find_one({"id": "monetag_ads"})
         if not mt_cfg:
+            # 🆕 ২৮শ রাউন্ড: নতুন অ্যাড-ফ্লো (mini_flow) ডিফল্ট ON — মালিকের মিনি-অ্যাড-সিস্টেম এখনই কাজ করবে
             await db.settings.update_one({"id": "monetag_ads"}, {"$set": {
                 "enabled": True,
+                "mini_flow": True,
                 "entries": [{"type": "code", "value": "10919497", "added_at": datetime.datetime.utcnow()}]}}, upsert=True)
-            print("📺 Seeded Monetag config (rewarded interstitial zone 10919497).")
+            print("📺 Seeded Monetag config (rewarded interstitial zone 10919497, mini_flow ON).")
         # 🆕 মালিকের দেওয়া ২টা টেলিগ্রাম-মিনি স্ক্রিপ্ট (নতুন অ্যাড-ফ্লো) — একবারই সিড ($addToSet-নিয়ম:
         # আগে থেকে থাকলে ডুপ্লিকেট হবে না; মালিক প্যানেল থেকে মুছলে আর ফিরে আসবে না):
         #   ১) libtl.com Monetag SDK (zone 12438273) — rewarded interstitial
@@ -517,6 +519,15 @@ async def seed_default_ads():
         if _new_entries:
             await db.settings.update_one({"id": "monetag_ads"}, {"$addToSet": {"entries": {"$each": _new_entries}}}, upsert=True)
             print(f"📺 Seeded {len(_new_entries)} owner mini-app ad script(s) (libtl + tads).")
+        # 🆕 ২৮শ রাউন্ড (মালিকের ফিক্স-হুকুম — "নতুন অ্যাড-ফ্লো কাজ করতেছে না"): আগে mini_flow-এর
+        # ডিফল্ট ছিল OFF — প্যানেল-সুইচ না-ছোঁয়া থাকলে মিনি-অ্যাড কোনোদিন চলত না (ডাইরেক্ট-লিঙ্ক থেকে
+        # ফিরেই ফাইল চলে যেত)। এবার একবারই চালু (mini_flow_auton মার্কার) — এরপর মালিক প্যানেল-সুইচ
+        # থেকে চাইলে বন্ধ করলে সেটাই সম্মান করা হবে (আর জোর করে ON হবে না)।
+        mt_cfg3 = await db.settings.find_one({"id": "monetag_ads"})
+        if mt_cfg3 and not mt_cfg3.get("mini_flow_auton"):
+            await db.settings.update_one({"id": "monetag_ads"},
+                                         {"$set": {"mini_flow": True, "mini_flow_auton": True}}, upsert=True)
+            print("🔁 New ad-flow (mini_flow) upgraded to default ON (one-time upgrade).")
     except Exception as e:
         print(f"Seed ads error: {e}")
 
@@ -3962,8 +3973,14 @@ async def admin_panel_ui(request: Request, auth: bool = Depends(verify_admin)):
                             <div style="flex:1;"><b style="font-size:14px;">🔁 নতুন অ্যাড-ফ্লো (মালিকের কন্ট্রোল)</b><div class="sub"><b style="color:#D946EF;">ON</b> = ডাইরেক্ট-লিঙ্ক থেকে ব্যাক আসার সাথে সাথে টেলিগ্রাম-মিনি অ্যাড চলবে (স্ক্রিপ্ট-পুল থেকে র‍্যান্ডম), ইউজার <b>ক্লোজ (✕)</b> করলেই ফাইল পাবে; আর মিনি-অ্যাড (মনিটেক/SDK) চলে শেষ হলেও <b>পরের মিনি-অ্যাড-স্ক্রিপ্ট</b> (যেমন tads) চলবে, তারপর ফাইল। <b style="color:#94A3B8;">OFF</b> = আগের নরমাল প্রসেস — ডাইরেক্ট-লিঙ্ক থেকে ফিরলেই সরাসরি ফাইল, অতিরিক্ত অ্যাড নেই</div></div>
                             <label class="switch" style="align-self:center;"><input type="checkbox" id="miniFlowToggle" onchange="saveMiniFlow(this.checked)"><span class="slider"></span></label>
                         </div>
+                        <!-- 🆕 TADS Widget placement ID — tads.ads.init({placement}) দিয়ে নেটিভ fullscreen-অ্যাড চালাতে লাগে -->
+                        <div class="row" style="margin-top:10px; align-items:center; border:1px solid rgba(56,189,248,.35); border-radius:12px; padding:10px 12px; background:rgba(56,189,248,.07);">
+                            <div style="flex:1; min-width:200px;"><b style="font-size:14px;">🎯 TADS Placement (Widget) ID</b><div class="sub">TADS ক্যাবিনেট → Monetization → Widgets → নতুন widget বানালে যে <b>সংখ্যা-আইডি</b> মেলে সেটা এখানে দিন। অ্যাপ Verified হওয়ার আগে widget বানালে অ্যাড আসবে না — তখন এটা খালি রাখলেই হবে (স্ক্রিপ্ট তবুও head-এ চলে, signed-open জমবে)</div></div>
+                            <input type="text" id="tadsPlacementInp" placeholder="যেমন: 1234" style="width:110px; flex:0 0 auto; text-align:center;">
+                            <button class="btn btn-grad" onclick="saveTadsPlacement()"><i class="fa-solid fa-floppy-disk"></i> সেভ</button>
+                        </div>
                         <div class="row" style="margin-top:12px;">
-                            <input type="text" id="monetagCodeInp" placeholder="টেলিগ্রাম মিনি অ্যাড-স্ক্রিপ্ট — **পুরো <script ...> ট্যাগটা** পেস্ট করুন (Monetag SDK হলে show_জোন কাজ করবে; tads widget হলে ওভারলেতে চলবে); শুধু জোন-নম্বর দিলে স্ট্যান্ডার্ড-ডোমেইন ব্যবহার হয়" style="flex:1; min-width:220px;">
+                            <input type="text" id="monetagCodeInp" placeholder="টেলিগ্রাম মিনি অ্যাড-স্ক্রিপ্ট — **পুরো <script ...> ট্যাগটা** পেস্ট করুন। যেকোনো স্ক্রিপ্ট পেজের <head>-এ টপ-লেভেল লোড হয় (TADS-নিয়ম); Monetag SDK-জোন হলে show_<zone>() নেটিভ চলে, tads widget হলে tads.ads.init নেটিভ fullscreen-অ্যাড চলে" style="flex:1; min-width:220px;">
                             <button class="btn btn-grad" onclick="addMonetagCode()"><i class="fa-solid fa-plus"></i> স্ক্রিপ্ট যোগ</button>
                         </div>
                         <div class="row" style="margin-top:8px;">
@@ -3973,7 +3990,7 @@ async def admin_panel_ui(request: Request, auth: bool = Depends(verify_admin)):
                         <!-- 🩺 ডায়াগনস্টিক বক্স: মনিটেক-অ্যাড কেন আসছে না — গত ২৪ ঘণ্টার ফেল-কারণের গোনা -->
                         <div id="monetagDiag" class="note" style="display:none; margin-top:10px; border-color:rgba(56,189,248,.4);"></div>
                         <div id="monetagPool" style="margin-top:10px;"><div class="empty">লোড হচ্ছে...</div></div>
-                        <div class="note">💡 Telegram MiniApp অ্যাডের যেকোনো স্ক্রিপ্ট এখানে দিন — Monetag ড্যাশবোর্ড → Zones → Telegram MiniApp → Rewarded Interstitial কোড (শুধু জোন-নম্বর <b>10919497</b> / <b>show_10919497</b> দিলেও চলবে), অথবা tads.me widget-স্টাইল স্ক্রিপ্ট (সেটা নতুন অ্যাড-ফ্লোর ওভারলেতে চলবে)। যত খুশি স্ক্রিপ্ট/লিঙ্ক যোগ দিন — রোটেশনে র‍্যান্ডমলি ঘুরবে; × চেপে মুছে ফেলাও যায়।</div>
+                        <div class="note">💡 এখানে দেওয়া প্রতিটা স্ক্রিপ্ট মিনি-অ্যাপ পেজের <b>&lt;head&gt;-এ টপ-লেভেলে লোড হয়</b> (telegram-web-app.js-এর ঠিক পরে — TADS-এর অফিসিয়াল নিয়ম)। ফলে ১) যতবার ইউজার Telegram-এর ভিতরে অ্যাপ খোলে, TADS-এর <b>signed open</b> জমে → <b>ভেরিফিকেশন ০/৫০</b> পূরণ হলে "Waiting" থেকে Verified হবে; ২) Monetag SDK-জোন <b>show_()</b> দিয়ে আর TADS <b>tads.ads.init + showAd()</b> দিয়ে <b>নেটিভ ফুলস্ক্রিন-অ্যাড</b> চলে — কোনো আলাদা মিনি-ব্রাউজার লাগে না। যত খুশি স্ক্রিপ্ট/লিঙ্ক যোগ দিন — রোটেশনে র‍্যান্ডমলি ঘুরবে; × চেপে মুছে ফেলাও যায়। 🩺 TADS অ্যাড না-চলার কারণ ডায়াগনস্টিকে দেখা যাবে (tads_no_placement = Widget ID বসানো হয়নি)।</div>
                     </div>
                     <div class="card">
                         <h3><i class="fa-solid fa-link" style="color:var(--sky)"></i> ডাইরেক্ট লিঙ্কের জন্য এই অ্যাডস <span class="sub">(আলাদা গেট-২)</span></h3>
@@ -4793,6 +4810,8 @@ async def admin_panel_ui(request: Request, auth: bool = Depends(verify_admin)):
                 if (_asw) _asw.checked = (d.adult_open_mode !== 'external');  /* ON = auto (মিনি-ব্রাউজার সিস্টেমে), OFF = external */
                 /* 🆕 নতুন অ্যাড-ফ্লো টগল — ডাইরেক্ট-লিঙ্ক থেকে ফিরলে টেলিগ্রাম-মিনি অ্যাড → ক্লোজে ফাইল */
                 const _mf = document.getElementById('miniFlowToggle'); if (_mf) _mf.checked = !!d.mini_flow;
+                /* 🆕 TADS Placement (Widget) ID — ইনপুটে বসিয়ে দাও */
+                const _tp = document.getElementById('tadsPlacementInp'); if (_tp && !_tp.value) _tp.value = String(d.tads_placement || '');
                 /* 🩺 ডায়াগনস্টিক (গত ২৪ ঘণ্টা): মনিটেক-অ্যাড কেন আসছে না — এখন প্যানেলেই দৃশ্যমান */
                 const _diag = d.diag || {};
                 const _diagKeys = Object.keys(_diag);
@@ -4800,7 +4819,7 @@ async def admin_panel_ui(request: Request, auth: bool = Depends(verify_admin)):
                 if (_de) {
                     if (!_diagKeys.length) { _de.style.display = 'none'; }
                     else {
-                        const _lbl = { ad_ok: '✅ অ্যাড চলেছে', sdk_missing: '⚠️ SDK ফাংশন তৈরি হয়নি (জোন দিলে স্ট্যান্ডার্ড-ডোমেইন স্ক্রিপ্ট লোড ব্যর্থ)', sdk_script_error: '⚠️ SDK স্ক্রিপ্ট নেটওয়ার্ক-এরর', ad_not_seen: '⏳ show_ কল হয়েছে, অ্যাড-ইনভেন্টরি আসেনি', no_entries: '🚫 মনিটেক-পুল খালি' };
+                        const _lbl = { ad_ok: '✅ অ্যাড চলেছে', sdk_missing: '⚠️ SDK ফাংশন তৈরি হয়নি (জোন দিলে স্ট্যান্ডার্ড-ডোমেইন স্ক্রিপ্ট লোড ব্যর্থ)', sdk_script_error: '⚠️ SDK স্ক্রিপ্ট নেটওয়ার্ক-এরর', ad_not_seen: '⏳ show_ কল হয়েছে, অ্যাড-ইনভেন্টরি আসেনি', no_entries: '🚫 মনিটেক-পুল খালি', tads_ok: '✅ TADS অ্যাড চলেছে (ইমপ্রেশন গোনা হয়েছে)', tads_no_placement: '🎯 TADS Widget ID বসানো হয়নি — প্যানেলে Placement ID দিন', tads_sdk_missing: '⚠️ TADS স্ক্রিপ্ট (tads global) লোড হয়নি', tads_not_found: '⏳ TADS-এ এখন অ্যাড নেই (onAdsNotFound)', tads_err: '⚠️ TADS অ্যাড-init এরর' };
                         _de.style.display = 'block';
                         _de.innerHTML = '<b>🩺 অ্যাড-ডায়াগনস্টিক (গত ২৪ ঘণ্টা):</b><br>' + _diagKeys.map(function(k) {
                             return (_lbl[k] || k) + ' × ' + bnNum(_diag[k]); }).join('<br>') +
@@ -4810,9 +4829,9 @@ async def admin_panel_ui(request: Request, auth: bool = Depends(verify_admin)):
                 if (!(d.entries || []).length) { el.innerHTML = '<div class="empty">পুল খালি — উপরে স্ক্রিপ্ট/লিঙ্ক যোগ করুন (রোটেশনে ঘুরবে)</div>'; return; }
                 el.innerHTML = d.entries.map(function(e) {
                     const v = e.value || '';
-                    /* 🆕 টেলিগ্রাম মিনি গেটের লেবেল: SDK-জোন (show_) / জেনেরিক স্ক্রিপ্ট (tads ইত্যাদি) / লিঙ্ক */
+                    /* 🆕 টেলিগ্রাম মিনি গেটের লেবেল: SDK-জোন (show_) / TADS নেটিভ / জেনেরিক স্ক্রিপ্ট / লিঙ্ক */
                     let label = '🔗 ডাইরেক্ট লিঙ্ক';
-                    if (e.type === 'code') label = /show_\d+/.test(v) ? '📺 SDK স্ক্রিপ্ট (জোন)' : '🧩 মিনি-অ্যাপ স্ক্রিপ্ট';
+                    if (e.type === 'code') label = /show_\d+/.test(v) ? '📺 SDK স্ক্রিপ্ট (জোন)' : (/tads\.me/i.test(v) ? '🎯 TADS স্ক্রিপ্ট (নেটিভ)' : '🧩 মিনি-অ্যাপ স্ক্রিপ্ট');
                     return '<div class="pool-item"><div><div class="url">' + _escAdmin(v.slice(0, 90)) + '</div><div class="meta">' + label + '</div></div>' +
                         '<button class="btn btn-del btn-mini" onclick="delMonetagEntry(this)" data-v="' + _escAdmin(v) + '" data-t="' + e.type + '"><i class="fa-solid fa-trash"></i></button></div>';
                 }).join('');
@@ -4827,6 +4846,10 @@ async def admin_panel_ui(request: Request, auth: bool = Depends(verify_admin)):
             async function addMonetagCode() { const i = document.getElementById('monetagCodeInp'); const v = (i.value || '').trim(); if (!v) { showToast('স্ক্রিপ্ট লিখুন', false); return; } await monetagPost({action: 'add_code', value: v}, '✅ টেলিগ্রাম মিনি স্ক্রিপ্ট যোগ হয়েছে'); i.value = ''; }
             async function addMonetagLink() { const i = document.getElementById('monetagLinkInp'); const v = (i.value || '').trim(); if (!v) { showToast('লিঙ্ক লিখুন', false); return; } await monetagPost({action: 'add_link', value: v}, '✅ মনিটেক ডাইরেক্ট লিঙ্ক যোগ হয়েছে'); i.value = ''; }
             async function delMonetagEntry(btn) { const v = btn.getAttribute('data-v'); if (!confirm('এই এন্ট্রি মুছে ফেলবেন?')) return; await monetagPost({action: 'del', value: v}, '🗑️ মুছে ফেলা হয়েছে'); }
+            /* 🆕 TADS Widget placement সেভ — tads.ads.init({placement}) নেটিভ fullscreen-অ্যাডের জন্য */
+            async function saveTadsPlacement() { const i = document.getElementById('tadsPlacementInp'); const v = (i.value || '').trim();
+                if (v && !/^[0-9]+$/.test(v)) { showToast('Placement ID শুধু সংখ্যা হবে (যেমন: 1234)', false); return; }
+                await monetagPost({action: 'set_tads_placement', value: v}, v ? '✅ TADS Placement ID সেভ হয়েছে: ' + v : '✅ Placement খালি করা হলো — অ্যাড-প্লে স্কিপ হবে'); }
             function saveDirectGateToggle(on) {
                 fetch('/api/admin/config', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({direct_ads_enabled: on}) })
                     .then(r => r.json()).then(d => showToast(d.ok ? (on ? '🔗 ডাইরেক্ট-লিঙ্ক গেট চালু' : '🚫 ডাইরেক্ট-লিঙ্ক গেট বন্ধ') : '❌ ব্যর্থ', d.ok)); }
@@ -6164,6 +6187,37 @@ async def web_ui(request: Request):
     dl_cfg = await db.settings.find_one({"id": "direct_links"}); direct_links = dl_cfg.get('links', []) if dl_cfg else []; dl_json = json.dumps(direct_links)
     adl_cfg = await db.settings.find_one({"id": "adult_direct_links"}); adult_direct_links = adl_cfg.get('links', []) if adl_cfg else []; adl_json = json.dumps(adult_direct_links)
 
+    # ═══ 🆕 টেলিগ্রাম-মিনি অ্যাড-স্ক্রিপ্ট: পেজের <head>-এই টপ-লেভেল লোড (মালিকের মূল ফিক্স) ═══
+    # আগে Monetag SDK/tads widget JS-ওভারলে ("মিনি-ব্রাউজার")-তে ডাইনামিক ইনজেক্ট হত —
+    # ফলে ১) TADS-এর "signed open" কোনোদিন গোনা হত না (তাদের নিয়ম: widget.js হতে হবে
+    # telegram-web-app.js-এর ঠিক পরে <head>-এ — তখনই ওরা Telegram-সাইনড initData দেখে
+    # ওপেন ভেরিফাই করে) → ভেরিফিকেশন 0/50-এ আটকে "Waiting"; ২) অ্যাড-কনফিগ fetch ফেল
+    # হলে পুল খালি → ডাইরেক্ট-লিঙ্ক থেকে ফিরেই ফাইল চলে যেত।
+    # এখন: স্ক্রিপ্টগুলো সার্ভার থেকেই HTML-এর head-এ বসে যায় + পুল/সুইচ/placement একটা
+    # MINI_ADS_SRV JS-কনফিগ হিসেবে পেজের সাথেই চলে আসে — fetch-ফেল হলেও সিস্টেম চলবে।
+    _mini_head = ""
+    _mini_cfg_js = json.dumps({"mini_flow": False, "tads_placement": "", "pool": []})
+    try:
+        _mtcfg = await monetag_get_cfg()
+        _seen_tags = set()
+        _pool = []
+        for _e in (_mtcfg.get("entries") or []):
+            if _e.get("type") != "code": continue
+            _tag = (_monetag_script_tag(_e.get("value") or "") or "").strip()
+            if not _tag or "<script" not in _tag.lower() or _tag.lower() in _seen_tags: continue
+            _seen_tags.add(_tag.lower())
+            _mini_head += _tag + "\n        "
+            _zm = re.search(r"show_(\d+)", _tag)
+            if _zm: _pool.append({"type": "zone", "zone": _zm.group(1)})
+            elif "tads.me" in _tag.lower(): _pool.append({"type": "tads", "tag": _tag})
+            else: _pool.append({"type": "script", "tag": _tag})
+        _mini_cfg_js = json.dumps({"mini_flow": bool(_mtcfg.get("mini_flow")),
+                                   "tads_placement": str(_mtcfg.get("tads_placement") or ""),
+                                   "enabled": bool(_mtcfg.get("enabled")),
+                                   "pool": _pool})
+    except Exception as _me:
+        print(f"⚠️ mini-ads head inject warning: {_me}")
+
     html_code = '''
     <!DOCTYPE html>
     <html lang="bn">
@@ -6172,6 +6226,10 @@ async def web_ui(request: Request):
         <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
         <title>Movie Box</title>
         <script src="https://telegram.org/js/telegram-web-app.js"></script>
+        <!-- ═══ 🆕 টেলিগ্রাম-মিনি অ্যাড-স্ক্রিপ্ট টপ-লেভেল লোড (TADS-নিয়ম: Telegram-script-এর ঠিক পরে) ═══
+             প্রতিবার অ্যাপ Telegram-এর ভিতরে খুললেই এখান থেকে TADS "signed open" যায় → ভেরিফিকেশনের ৫০ ওপেন জমে;
+             Monetag SDK-ও পেজ-লোডেই রেডি → show_<zone>() সাথে সাথে কল করা যায় (বাইরের ব্রাউজার-ট্যাবে TADS কিছুই পাঠায় না) -->
+        __MINI_ADS_HEAD__
         <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css">
         <style>
             @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&display=swap');
@@ -7802,6 +7860,15 @@ async def web_ui(request: Request):
             #miniAdWait { position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:10px; background:#0B0F1F; color:#CBD5E1; font-size:13.5px; font-weight:800; text-align:center; padding:18px; }
             #miniAdWait .spin { width:34px; height:34px; border-radius:50%; border:3px solid rgba(124,108,255,.25); border-top-color:#7C6CFF; animation:miniSpin 1s linear infinite; }
             @keyframes miniSpin { to { transform:rotate(360deg); } }
+            /* 🆕 ২৮শ রাউন্ড: জেনেরিক স্ক্রিপ্ট-অ্যাডের সুন্দর লোডিং-লেয়ার (tads widget ইত্যাদি) —
+               স্ক্রিপ্ট কিছু রেন্ডার না করা পর্যন্ত "বিজ্ঞাপন লোড হচ্ছে…" দেখায়; ৭ সে-র পরও না
+               এলে "✕ চেপে ফাইল নিন" মেসেজ — ইউজার খালি-সাদা-বাক্সে আটকে থাকবে না */
+            #miniAdHost { position:relative; z-index:1; width:100%; height:100%; }
+            #miniAdHost iframe { width:100%; height:100%; border:none; display:block; }
+            #miniAdBg { position:absolute; inset:0; z-index:0; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:9px; background:linear-gradient(160deg,#F8FAFC,#EEF2FF); color:#1E293B; font-size:14px; font-weight:900; text-align:center; padding:18px; }
+            #miniAdBg .mini-ad-bg-ic { width:52px; height:52px; border-radius:16px; background:#0B0F1F; color:#fff; display:flex; align-items:center; justify-content:center; font-size:26px; box-shadow:0 10px 26px rgba(11,15,31,.28); animation:miniAdPulse 1.6s ease-in-out infinite; }
+            #miniAdBg .mini-ad-bg-sub { font-size:11px; color:#64748B; font-weight:700; }
+            @keyframes miniAdPulse { 0%,100% { transform:scale(1); } 50% { transform:scale(1.08); } }
         </style>
         <div id="miniAdModal">
             <div class="mini-box">
@@ -8009,6 +8076,10 @@ async def web_ui(request: Request):
 
             let tg = window.Telegram.WebApp; tg.expand();
             const DIRECT_LINKS = __DL_JSON__; const ADULT_DIRECT_LINKS = __ADL_JSON__; const INIT_DATA = tg.initData || "";
+            /* 🆕 সার্ভার-ইনজেক্টেড মিনি-অ্যাড কনফিগ (পেজের সাথেই আসে): mini_flow সুইচ + TADS placement + পুরো অ্যাড-পুল।
+               /api/web/ads/monetag fetch কোনো কারণে ফেল হলেও (নেটওয়ার্ক/auth) এখান থেকে পুল পাওয়া যায় —
+               তাই ডাইরেক্ট-লিঙ্ক থেকে ব্যাক আসার পর মিনি-অ্যাড "সাইলেন্ট-স্কিপ" হয়ে ফাইল সাথে সাথে চলে যাওয়ার বাগ আর নেই */
+            const MINI_ADS_SRV = __MINI_ADS_CFG__;
             const BOT_USERNAME = "__BOT_USERNAME__";
             /* ═══ 🆕 ২১শ রাউন্ড (মালিকের স্ক্রিনশট-১/৩/৫/৬-এর সব বাগের মূল-ফিক্স) ═══
                ছোট টোস্ট, উপর-থেকে-নামা বার্তা-বার, ৩-সেকেন্ড অটো-ক্লোজ সাকসেস-পপআপ —
@@ -9210,7 +9281,25 @@ async def web_ui(request: Request):
                (tg.showAlert) + সতর্ক-বার্তা মোডাল খোলা থাকবে; আলাদা সতর্ক-পেজ-মোডাল সরিয়ে দেওয়া হয়েছে */
             /* ═══ 🆕 মালিকের ১১শ রাউন্ড: মনিটেক-গেট + ডাইরেক্ট-লিঙ্ক গেট (দুই আলাদা গেট) +
                প্রতি-কোয়ালিটি আনলক-মোডাল + বন্ধু-শেয়ার আনলক + বিজ্ঞাপন-দেখে-কয়েন ═══ */
-            let monetagState = { enabled: false, codes: [], scripts: [], links: [], loaded: false, open_mode: 'auto', adult_open_mode: 'auto', mini_flow: false };
+            let monetagState = { enabled: false, codes: [], scripts: [], links: [], loaded: false, open_mode: 'auto', adult_open_mode: 'auto', mini_flow: false, tads_placement: '' };
+            /* 🆕 সার্ভার-ট্রুথ boot-merge (মালিকের "ব্যাক আসার পর ফাইল সাথে সাথে দিচ্ছে" বাগের মূল-ফিক্স):
+               আগে পুরো পুল/সুইচ /api/web/ads/monetag fetch-এর উপর নির্ভর করত — fetch একবার ফেল হলে
+               (নেটওয়ার্ক/auth) monetagState খালি-ই থেকে যেত আর miniFlowOn() false ধরে মিনি-অ্যাড সাইলেন্ট-স্কিপ
+               হয়ে ফাইল চলে যেত। এখন পেজ-লোডেই MINI_ADS_SRV (সার্ভার থেকে head-এ বসিয়ে পাঠানো) থেকে
+               পুল + mini_flow + placement বসে যায় — fetch পরে চলে এসে ফ্রেশ-ভ্যালু আপডেট করবে। */
+            try {
+                if (typeof MINI_ADS_SRV === 'object' && MINI_ADS_SRV) {
+                    (MINI_ADS_SRV.pool || []).forEach(function(p) {
+                        if (!p) return;
+                        if (p.type === 'zone' && p.zone) monetagState.codes.push({ zone: String(p.zone), tag: '' });
+                        else if (p.tag) monetagState.scripts.push(String(p.tag));
+                    });
+                    monetagState.mini_flow = !!MINI_ADS_SRV.mini_flow;
+                    monetagState.tads_placement = String(MINI_ADS_SRV.tads_placement || '');
+                    monetagState.enabled = !!MINI_ADS_SRV.enabled;  /* fetch-ফেল হলেও মনিটেগ-ফ্লো চলবে */
+                    monetagState.srv_ready = true;
+                }
+            } catch(eSrv) {}
             /* 🩺 মনিটেক-ডায়াগনস্টিক (মালিকের "মনিটেক অ্যাড আসতেছে না" সমস্যার স্থায়ী-সমাধান):
                প্রতিটা ফেল-কারণ সার্ভারে রিপোর্ট হয় → অ্যাডমিন প্যানেলের মনিটেক-কার্ডে গোনা দেখা যাবে —
                ad_ok=অ্যাড চলেছে | sdk_missing=জোন আছে কিন্তু show_ ফাংশন তৈরি হয়নি (SDK-স্ক্রিপ্ট লোড ব্যর্থ) |
@@ -9225,15 +9314,21 @@ async def web_ui(request: Request):
             let adSkipMonetagRoll = false;  // 🆕 ২২শ রাউন্ড: রোটেশন-সিদ্ধান্ত একবারই — এই ক্লিকে মনিটেক হয়ে গেলে/বাদ গেলে adModal-এ আর দ্বিতীয় রোল নয় (ডাবল-রোল লুপ বন্ধ)
             let adGate = { timer: null, awayMs: 0, awayStart: null, gateId: '', link: '', wait: 10, cb: null, flow: 'file_unlock', movieId: '', running: false, pool: '', inapp: false, done: false, adult: false };
             async function loadMonetag() {
+                /* 🛠 ফিক্স: আগে fetch ফেল হলেও loaded=true বসিয়ে দিত → পরে আর কোনোদিন রিট্রাই হত না
+                   আর monetagState খালি থেকে যেত (মিনি-অ্যাড স্কিপ → ফাইল সাথে সাথে)। এখন সফল হলেই
+                   loaded=true — ফেল হলে পরের কলে আবার চেষ্টা হবে। আর সার্ভার-কনফিগ (MINI_ADS_SRV)
+                   boot-merge হয়ে আছে বলে fetch ফেল হলেও পুল খালি থাকে না। */
                 if (monetagState.loaded) return;
-                monetagState.loaded = true;
                 try {
                     const res = await fetch('/api/web/ads/monetag', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({initData: INIT_DATA})});
                     const d = await res.json();
                     if (d && d.ok) {
+                        monetagState.loaded = true;
                         monetagState.enabled = !!d.enabled; monetagState.codes = d.codes || []; monetagState.links = d.links || [];
                         /* 🆕 নতুন অ্যাড-ফ্লো: জেনেরিক MiniApp স্ক্রিপ্ট (tads widget ইত্যাদি) + মালিকের টগল */
                         monetagState.scripts = d.scripts || []; monetagState.mini_flow = !!d.mini_flow;
+                        /* 🆕 TADS placement — API-তে না থাকলে সার্ভার-boot-ভ্যালু অক্ষত থাকে */
+                        if (typeof d.tads_placement === 'string') monetagState.tads_placement = d.tads_placement;
                         /* 🌐 মালিকের ইমপ্রেশন-টগল: external = অ্যাড-লিঙ্ক Chrome/ডিফল্ট ব্রাউজারে খুলবে;
                            কাউন্টডাউন/অটো-ভেরিফাই তবু ওভারলেতেই চলে — গেট পাস নিশ্চিত */
                         monetagState.open_mode = (d.open_mode === 'external' || d.open_mode === 'inapp') ? d.open_mode : 'auto';
@@ -9245,8 +9340,14 @@ async def web_ui(request: Request):
             }
             function injectMonetagTag(tag) {
                 try {
-                    const tmp = document.createElement('div'); tmp.innerHTML = tag;
+                    const tmp = document.createElement('div'); tmp.innerHTML = tag || '';
                     Array.from(tmp.querySelectorAll('script')).forEach(function(s) {
+                        /* 🛠 ডুপ্লিকেট-গার্ড: স্ক্রিপ্টটা এখন head-এ টপ-লেভেলে সার্ভার থেকেই লোড হয় —
+                           সেম src আবার ইনজেক্ট করলে SDK দুইবার লোড হয়ে ঝামেলা করতে পারে */
+                        const _src = (s.getAttribute('src') || '').trim();
+                        if (_src) {
+                            try { if (document.querySelector('script[src="' + _src.replace(/"/g, '\\"') + '"]')) return; } catch(eDup) {}
+                        }
                         const sc = document.createElement('script');
                         Array.from(s.attributes).forEach(function(a) { sc.setAttribute(a.name, a.value); });
                         sc.onerror = function() { _mtDiag('sdk_script_error'); };  /* 🩺 SDK-স্ক্রিপ্ট লোড-এরর রিপোর্ট */
@@ -9254,22 +9355,28 @@ async def web_ui(request: Request):
                     });
                 } catch(e) {}
             }
-            /* ═══ 🆕 নতুন অ্যাড-ফ্লো (মালিকের হুকুম): টেলিগ্রাম মিনি অ্যাড-ওভারলে ইঞ্জিন ═══
+            /* ═══ 🆕 নতুন অ্যাড-ফ্লো (মালিকের হুকুম): টেলিগ্রাম-মিনি নেটিভ অ্যাড-ইঞ্জিন ═══
+               🛠 মূল-সংশোধন (মালিকের নির্দেশ — "মনিটেক আর ts.me এগুলো টেলিগ্রাম-মিনি-অ্যাপের জন্যই তৈরি,
+               আলাদা মিনি-ব্রাউজার বানাতে হবে না"): এখন প্রতিটা নেটওয়ার্কের **নিজের নেটিভ API** ব্যবহার হয় —
+               • Monetag SDK-জোন      → show_<zone>() rewarded-interstitial (টেলিগ্রাম-মিনি-অ্যাপ লেয়ারে ফুলস্ক্রিন)
+               • TADS (w.tads.me)     → tads.ads.init({placement, type:'FULLSCREEN_REWARDED'}) → controller.showAd()
+                                        (স্ক্রিপ্টটা head-এ টপ-লেভেলে লোড হয় → প্রতি ওপেনে TADS "signed open" জমে → ০/৫০ ভেরিফিকেশন পূরণ হবে)
+               • অন্য জেনেরিক স্ক্রিপ্ট → ওভারলে ফলব্যাক (নিজের কোনো API না থাকলে)
                • miniFlowOn()        → মালিকের "নতুন অ্যাড-ফ্লো" সুইচ ON + পুলে স্ক্রিপ্ট/জোন আছে
-               • runMiniAdOverlay(p) → একটা অ্যাড চালায়: জেনেরিক স্ক্রিপ্ট (tads ইত্যাদি) ওভারলেতে —
-                                       ইউজার ✕ চাপলেই শেষ; SDK-জোন হলে show_<zone>() interstitial
+               • runMiniAdOverlay(p) → একটা অ্যাড চালায় (উপরের ৩ ধরন) → শেষ/বন্ধ হলে resolve(true)
                • miniChainBeforeFile → ফাইল ডেলিভারির ঠিক আগে:
-                   mode='file'    → পুরো পুল (স্ক্রিপ্ট + জোন) থেকে র‍্যান্ডম একটা (মালিক: "এগুলো থেকে র‍্যান্ডম একটা")
+                   mode='file'    → পুরো পুল (স্ক্রিপ্ট + জোন) থেকে র‍্যান্ডম একটা (মালিক: "রোটেশন হিসেবে র‍্যান্ডম")
                    mode='monetag' → জেনেরিক স্ক্রিপ্টগুলো ক্রমে (SDK বাদ — ওটা সবেই চলেছে; মালিক:
                                     "মনিটেক অ্যাড শেষ হওয়ার পর ts.me ওইটাও চলবে")
                সুইচ OFF হলে এখানে কিছই হয় না — আগের নরমাল প্রসেসেই ফাইল যায় */
+            function _isTadsTag(t) { return String(t || '').toLowerCase().indexOf('tads.me') !== -1; }
             function miniPool() {
                 const pool = [];
-                (monetagState.scripts || []).forEach(function(s) { pool.push({ type: 'script', tag: s }); });
-                (monetagState.codes || []).forEach(function(c) { pool.push({ type: 'zone', zone: c.zone }); });
+                (monetagState.codes || []).forEach(function(c) { if (c && c.zone) pool.push({ type: 'zone', zone: c.zone }); });
+                (monetagState.scripts || []).forEach(function(s) { pool.push({ type: _isTadsTag(s) ? 'tads' : 'script', tag: s }); });
                 return pool;
             }
-            function miniGenericPool() { return (monetagState.scripts || []).map(function(s) { return { type: 'script', tag: s }; }); }
+            function miniGenericPool() { return (monetagState.scripts || []).map(function(s) { return { type: _isTadsTag(s) ? 'tads' : 'script', tag: s }; }); }
             function miniFlowOn() { return !!(monetagState.mini_flow && miniPool().length); }
             let miniAdSt = { active: false, resolver: null };
             function miniAdCloseClick_() {
@@ -9279,50 +9386,151 @@ async def web_ui(request: Request):
                 if (r) { try { r(); } catch(e2) {} }
             }
             function runMiniAdOverlay(item) {
-                /* রিটার্ন: true = অ্যাড চলে শেষ/বন্ধ হয়েছে; false = চলতে পারেনি (কলার এগিয়ে যাবে — কেউ আটকাবে না) */
+                /* রিটার্ন: true = অ্যাড চলে শেষ/বন্ধ হয়েছে; false = চলতে পারেনি (কলার পুলের পরের স্ক্রিপ্ট চেষ্টা করবে — কেউ আটকাবে না)
+                   🆕 item.type === 'tads' হলে নেটিভ প্লেয়ার (tads.ads.init) — মিনি-ব্রাউজার/ওভারলে নয় */
+                if (item && item.type === 'tads') { return runTadsNativeAd(); }
                 return new Promise(function(resolve) {
-                    try {
-                        const stage = document.getElementById('miniAdStage');
-                        const modal = document.getElementById('miniAdModal');
-                        if (!stage || !modal) { resolve(false); return; }
-                        if (item.type === 'zone') {
-                            const fn = window['show_' + item.zone];
-                            if (!fn || typeof fn !== 'function') { resolve(false); return; }
-                            miniAdSt.active = true;
-                            stage.innerHTML = '<div id="miniAdWait"><div class="spin"></div><div>📺 বিজ্ঞাপন চলছে…</div><div style="font-size:11.5px; color:#94A3B8;">শেষ হলে নিজেই বন্ধ হবে — তারপর ফাইল পাবেন</div></div>';
-                            modal.style.display = 'flex';
+                    (async function() {
+                        try {
+                            const stage = document.getElementById('miniAdStage');
+                            const modal = document.getElementById('miniAdModal');
+                            if (!stage || !modal) { resolve(false); return; }
+                            if (item.type === 'zone') {
+                                let fn = window['show_' + item.zone];
+                                /* 🛠 ২৮শ রাউন্ড ফিক্স: SDK এখনো লোড হয়নি হতে পারে — ৩ সেকেন্ধা অপেক্ষা
+                                   (প্রতি ২৫০ms চেক); তবু না হলে false → কলার পুলের পরের স্ক্রিপ্ট চালাবে।
+                                   (আগে এখানে সাইলেন্ট-স্কিপ হত — মালিকের "মিনি-অ্যাড আসতেছে না"-র একটা কারণ) */
+                                if (!fn || typeof fn !== 'function') {
+                                    for (let w = 0; w < 12; w++) {
+                                        await new Promise(function(r2) { setTimeout(r2, 250); });
+                                        fn = window['show_' + item.zone];
+                                        if (fn && typeof fn === 'function') break;
+                                    }
+                                }
+                                if (!fn || typeof fn !== 'function') { resolve(false); return; }
+                                miniAdSt.active = true;
+                                stage.innerHTML = '<div id="miniAdWait"><div class="spin"></div><div>📺 বিজ্ঞাপন চলছে…</div><div style="font-size:11.5px; color:#94A3B8;">শেষ হলে নিজেই বন্ধ হবে — তারপর ফাইল পাবেন</div></div>';
+                                modal.style.display = 'flex';
+                                let done = false;
+                                const fin = function() { if (done) return; done = true;
+                                    miniAdSt.active = false; miniAdSt.resolver = null;
+                                    try { modal.style.display = 'none'; stage.innerHTML = ''; } catch(e) {}
+                                    resolve(true); };
+                                miniAdSt.resolver = fin;
+                                try { Promise.resolve(fn()).then(function() { setTimeout(fin, 400); }, function() { fin(); }); } catch(e3) { fin(); }
+                                setTimeout(function() { fin(); }, 180000);  /* 🛡 ৩-মিনিট সেফটি-ক্যাপ — কেউ আটকাবে না */
+                            } else {
+                                /* 🧩 জেনেরিক স্ক্রিপ্ট: স্টেজে চালাও — ইউজার ✕ (ক্লোজ) চাপলেই শেষ → ফাইল
+                                   🎨 ২৮শ রাউন্ড: সুন্দর লোডিং-লেয়ার — স্ক্রিপ্ট কিছু রেন্ডার না করা পর্যন্ত
+                                   "বিজ্ঞাপন লোড হচ্ছে…" দেখাবে; ৭ সে-র পরও না এলে "✕ চেপে ফাইল নিন" */
+                                miniAdSt.active = true;
+                                stage.innerHTML = '<div id="miniAdBg"><div class="mini-ad-bg-ic">📺</div><div>বিজ্ঞাপন লোড হচ্ছে…</div><div class="mini-ad-bg-sub">বিজ্ঞাপন দেখা শেষ হলে ✕ চাপলেই ফাইল পাবেন</div></div><div id="miniAdHost"></div>';
+                                const host = document.getElementById('miniAdHost');
+                                const tmp = document.createElement('div'); tmp.innerHTML = item.tag;
+                                Array.from(tmp.querySelectorAll('script')).forEach(function(s) {
+                                    const sc = document.createElement('script');
+                                    Array.from(s.attributes).forEach(function(a) { sc.setAttribute(a.name, a.value); });
+                                    if ((s.textContent || '').trim()) sc.textContent = s.textContent;
+                                    host.appendChild(sc);
+                                });
+                                modal.style.display = 'flex';
+                                /* 🛟 ৭ সে-পর ফলব্যাক মেসেজ — স্ক্রিপ্ট কিছু রেন্ডার না করলেও ইউজার বোঝবে
+                                   ✕ চাপলেই ফাইল পাবে (খালি-সাদা-বাক্সে আটকে থাকার বাগ বন্ধ) */
+                                setTimeout(function() {
+                                    try {
+                                        if (!miniAdSt.active) return;
+                                        const bg = document.getElementById('miniAdBg');
+                                        if (bg && host && !host.querySelector('iframe, img, ins, video')) {
+                                            bg.innerHTML = '<div class="mini-ad-bg-ic">⏳</div><div>বিজ্ঞাপন এখনো দেখা দেয়নি</div><div class="mini-ad-bg-sub">নিশ্চিন্তে ✕ চাপুন — ফাইল সাথে সাথে পাঠানো হবে</div>';
+                                        }
+                                    } catch(eFb) {}
+                                }, 7000);
+                                miniAdSt.resolver = function() { miniAdSt.resolver = null; resolve(true); };
+                            }
+                        } catch(e) { miniAdSt.active = false; try { document.getElementById('miniAdModal').style.display = 'none'; } catch(e2) {} resolve(false); }
+                    })();
+                });
+            }
+            /* ═══ 🆕 TADS (w.tads.me) নেটিভ fullscreen-অ্যাড প্লেয়ার ═══
+               নেটওয়ার্কের নিজের API — কোনো মিনি-ব্রাউজার/iframe নয় (মালিকের স্পষ্ট নির্দেশ):
+                 const ctrl = await tads.ads.init({placement: ID, type:'FULLSCREEN_REWARDED',
+                     onShowReward: adId => {...}, onAdsNotFound: () => {...}});
+                 ctrl.showAd();
+               • Placement ID প্যানেল থেকে আসে (TADS → Monetization → Widgets) — খালি থাকলে স্কিপ
+                 (স্ক্রিপ্ট তবুও head-এ চলছে → signed open জমবে → ভেরিফিকেশন পূরণ হবে), কেউ আটকাবে না।
+               • onShowReward = ইমপ্রেশন গোনা হয়েছে → সফল → resolve(true)
+               • onAdsNotFound = এখন অ্যাড নেই → resolve(false) → পুলের পরের স্ক্রিপ্ট
+               • ৩-মিনিট সেফটি-ক্যাপ — কোনো অবস্থাতেই ইউজার আটকে থাকবে না */
+            function runTadsNativeAd() {
+                return new Promise(function(resolve) {
+                    (async function() {
+                        try {
+                            const _P = String(monetagState.tads_placement || '').trim();
+                            if (!_P || !/^[0-9]+$/.test(_P)) { try { _mtDiag('tads_no_placement'); } catch(eD) {} resolve(false); return; }
+                            /* widget.js head-এ লোড হয় — তবু গ্লোবাল tads রেডি না হলে ৬ সে-পর্যন্ত অপেক্ষা */
+                            let _w = 0;
+                            while (!(window.tads && window.tads.ads && typeof window.tads.ads.init === 'function') && _w < 24) {
+                                await new Promise(function(r) { setTimeout(r, 250); }); _w++;
+                            }
+                            if (!(window.tads && window.tads.ads && typeof window.tads.ads.init === 'function')) {
+                                try { _mtDiag('tads_sdk_missing'); } catch(eD) {}
+                                resolve(false); return;
+                            }
+                            const modal = document.getElementById('miniAdModal');
+                            const stage = document.getElementById('miniAdStage');
+                            if (modal && stage) {
+                                miniAdSt.active = true;
+                                stage.innerHTML = '<div id="miniAdWait"><div class="spin"></div><div>📺 বিজ্ঞাপন চলছে…</div><div style="font-size:11.5px; color:#94A3B8;">দেখা শেষ হলেই ফাইল পেয়ে যাবেন</div></div>';
+                                modal.style.display = 'flex';
+                            }
                             let done = false;
-                            const fin = function() { if (done) return; done = true;
-                                miniAdSt.active = false; miniAdSt.resolver = null;
-                                try { modal.style.display = 'none'; stage.innerHTML = ''; } catch(e) {}
-                                resolve(true); };
-                            miniAdSt.resolver = fin;
-                            try { Promise.resolve(fn()).then(function() { setTimeout(fin, 400); }, function() { fin(); }); } catch(e3) { fin(); }
-                            setTimeout(function() { fin(); }, 180000);  /* 🛡 ৩-মিনিট সেফটি-ক্যাপ — কেউ আটকাবে না */
-                        } else {
-                            /* 🧩 জেনেরিক স্ক্রিপ্ট: স্টেজে চালাও — ইউজার ✕ (ক্লোজ) চাপলেই শেষ → ফাইল */
-                            miniAdSt.active = true;
-                            stage.innerHTML = '';
-                            const tmp = document.createElement('div'); tmp.innerHTML = item.tag;
-                            Array.from(tmp.querySelectorAll('script')).forEach(function(s) {
-                                const sc = document.createElement('script');
-                                Array.from(s.attributes).forEach(function(a) { sc.setAttribute(a.name, a.value); });
-                                if ((s.textContent || '').trim()) sc.textContent = s.textContent;
-                                stage.appendChild(sc);
-                            });
-                            modal.style.display = 'flex';
-                            miniAdSt.resolver = function() { miniAdSt.resolver = null; resolve(true); };
-                        }
-                    } catch(e) { miniAdSt.active = false; try { document.getElementById('miniAdModal').style.display = 'none'; } catch(e2) {} resolve(false); }
+                            const fin = function(ok) { if (done) return; done = true;
+                                miniAdSt.active = false;
+                                try { if (modal) modal.style.display = 'none'; if (stage) stage.innerHTML = ''; } catch(eH) {}
+                                resolve(!!ok); };
+                            try {
+                                const ctrl = await window.tads.ads.init({
+                                    placement: parseInt(_P, 10),
+                                    type: 'FULLSCREEN_REWARDED',
+                                    onShowReward: function() { try { _mtDiag('tads_ok'); } catch(eD2) {} setTimeout(function() { fin(true); }, 400); },
+                                    onAdsNotFound: function() { try { _mtDiag('tads_not_found'); } catch(eD3) {} fin(false); }
+                                });
+                                if (ctrl && typeof ctrl.showAd === 'function') ctrl.showAd(); else fin(false);
+                            } catch(eInit) { try { _mtDiag('tads_err'); } catch(eD4) {} fin(false); }
+                            setTimeout(function() { fin(false); }, 180000);  /* 🛡 ৩-মিনিট সেফটি-ক্যাপ */
+                        } catch(e) { try { resolve(false); } catch(e2) {} }
+                    })();
                 });
             }
             async function miniChainBeforeFile(mode) {
                 try {
+                    /* 🛠 ২৮শ রাউন্ড ফিক্স (মালিকের "মিনি-অ্যাড আসতেছে না"): রিলোড-রিকভারি পেজ-লোডেই
+                       চলে — তখন mini_flow সুইচ + স্ক্রিপ্ট-পুল এখনো লোড হয়নি হতে পারে; তাই আগে
+                       কনফিগ-লোড নিশ্চিত করা হলো (একবারই লোড হয় — দ্বিতীয় কল সাথে সাথে ফেরে) */
+                    try { await loadMonetag(); } catch(eLoad) {}
                     if (!miniFlowOn()) return;
                     let picks = [];
                     if (mode === 'monetag') picks = miniGenericPool();
-                    else { const pool = miniPool(); picks = [pool[Math.floor(Math.random() * pool.length)]]; }
-                    for (let i = 0; i < picks.length; i++) { try { await runMiniAdOverlay(picks[i]); } catch(e) { break; } }
+                    else {
+                        /* 🎲 মালিকের হুকুম — রোটেশন/র‍্যান্ডম: পুল শাফল করে একটার পর একটা চেষ্টা —
+                           যেটা আসলেই চলল (ওভারলে/SDK-অ্যাড) সেটাই; SDK-লোড-ফেল হলে পরেরটা চলবে,
+                           কেউ না চললে ফাইল সরাসরি — কেউ আটকাবে না */
+                        const pool = miniPool();
+                        for (let i = pool.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); const t = pool[i]; pool[i] = pool[j]; pool[j] = t; }
+                        picks = pool;
+                    }
+                    if (mode === 'monetag') {
+                        /* মনিটেক-মোড: মনিটেক/SDK-অ্যাড শেষ হওয়ার পর বাকি সব জেনেরিক মিনি-অ্যাড-স্ক্রিপ্ট
+                           (tads widget ইত্যাদি) ক্রমে চলবে — মালিকের হুকুম: "মনিটেক শেষ → টিয়ার্সও চলবে,
+                           ওটাও ক্লোজ দিলে ফাইল" — প্রতিটা চলে শেষ না হলে পরেরটা যাবে না */
+                        for (let i = 0; i < picks.length; i++) { try { await runMiniAdOverlay(picks[i]); } catch(e) { break; } }
+                    } else {
+                        for (let i = 0; i < picks.length; i++) {
+                            let ran = false;
+                            try { ran = await runMiniAdOverlay(picks[i]); } catch(e) { ran = false; }
+                            if (ran) break;
+                        }
+                    }
                 } catch(e2) {}
             }
             // 🎲 মনিটেক রোটেশন: কোড (show_<zone>()) + মনিটেক ডাইরেক্ট লিঙ্ক — সবাই এক পুলে, র‍্যান্ডম পিক
@@ -10002,9 +10210,16 @@ async def web_ui(request: Request):
                             // 🛠 ফিক্স: কোয়ালিটি-আনলক রিলোড-রিকভারিতেও আগে আনলক-সেভ (তালা খোলা) → তারপর ফাইল
                             clearGateLS();
                             try { await _fetchJsonRetry('/api/web/unlock/file/ad', {movie_id: rec.f, kind: 'direct', gate_id: rec.g, initData: INIT_DATA}, 3); } catch(e2) {}
+                            /* 🆕 ২৮শ রাউন্ড (মালিকের ফিক্স — "ব্যাক আসার পর ফাইল সাথে সাথে দিয়ে দিচ্ছে"):
+                               মোবাইলে অ্যাড থেকে ফিরলে অনেক সময় মিনি-অ্যাপ রিলোড হয় — তখন ফাইল এই
+                               রিকভারি-পাথ দিয়েই যেত আর মিনি-অ্যাড বাদ পড়ত! এখন রিলোড-রিকভারিতেও
+                               নতুন অ্যাড-ফ্লো হুবহু থাকবে — মিনি-অ্যাড → ✕ ক্লোজ → ফাইল */
+                            try { await miniChainBeforeFile('file'); } catch(eMiniR) {}
                             sendFileRequest(rec.f, true);
                         } else if (rec.f) {
                             clearGateLS();
+                            /* 🆕 ২৮শ রাউন্ড: এখানেও মিনি-অ্যাড → ✕ ক্লোজ → ফাইল (সুইচ OFF হলে সরাসরি ফাইল) */
+                            try { await miniChainBeforeFile('file'); } catch(eMiniR2) {}
                             sendFileRequest(rec.f, true);  // ✅ আগের অ্যাড পুরো দেখা ছিল → ফাইল অটো-ডেলিভারি
                         } else { clearGateLS(); }
                     }
@@ -10051,6 +10266,8 @@ async def web_ui(request: Request):
                                এক গেট = এক কাউন্ট, গেট ভেরিফাইড হয়েছেই কেবল এখানে আসা) */
                             await unlockAllCount(rec.m, rec.g);
                         } else if (rec.f === 'download' && rec.m) {
+                            /* 🆕 ২৮শ রাউন্ড: রিলোড-রিকভারির ফাইল-ডেলিভারিতেও মিনি-অ্যাড আগে → ✕ ক্লোজ → ফাইল */
+                            try { await miniChainBeforeFile('file'); } catch(eMiniR3) {}
                             sendFileRequest(rec.m, true);
                         }
                     } else if (v && v.ok && typeof v.remain === 'number') {
@@ -10226,7 +10443,9 @@ async def web_ui(request: Request):
                             hideSending();
                             /* 🆕 ২১শ রাউন্ড: ডাইরেক্ট-লিঙ্ক অ্যাড পুরো দেখে ফিরেছে + গেট ভেরিফাইড →
                                এখনই কাউন্ট বসবে (ভেরিফাইড gate_id-সহ) + পপআপ। কাউন্ট আর ক্লিকে
-                               বাড়ে না — অ্যাড দেখা শেষ হওয়াই প্রমাণ। */
+                               বাড়ে না — অ্যাড দেখা শেষ হওয়াই প্রমাণ।
+                               🆕 ২৮শ রাউন্ড: মিনি-অ্যাড (মনিটেক-মোডের মতোই) → ✕ ক্লোজ → তারপর কাউন্ট */
+                            try { await miniChainBeforeFile('file'); } catch(eMiniU2) {}
                             closeModal('adModal'); resetAdModal();
                             adGatePurpose = 'file';
                             await unlockAllCount(activeFileId, _gid);
@@ -11317,6 +11536,10 @@ async def web_ui(request: Request):
     
     html_code = html_code.replace("__DL_JSON__", dl_json)
     html_code = html_code.replace("__ADL_JSON__", adl_json)
+    # 🆕 মিনি-অ্যাড সার্ভার-কনফিগ: head-স্ক্রিপ্ট + MINI_ADS_SRV — ETag-এর আগেই বসে, তাই
+    # প্যানেলে স্ক্রিপ্ট/সুইচ/placement বদলালে হ্যাশ বদলায় → ইউজার অটো নতুন পেজ পায়
+    html_code = html_code.replace("__MINI_ADS_HEAD__", _mini_head)
+    html_code = html_code.replace("__MINI_ADS_CFG__", _mini_cfg_js)
     html_code = html_code.replace("__BOT_USERNAME__", BOT_USERNAME)
     # 🆕 ইন-অ্যাপ অ্যাড-ব্রাউজারের টপ-বারে বটের নাম (মনিটেগ-স্টাইল রেফারেন্সের সাইট-নামের জায়গায়)
     html_code = html_code.replace("__BOT_NAME__", "Movie Box")
@@ -12811,15 +13034,18 @@ async def stat_event(kind: str, uid: int = 0, detail: str = "", coins: int = 0):
     except Exception: pass
 
 async def monetag_get_cfg():
-    """📺 মনিটেক কনফিগ রিডার: {enabled: bool, entries: [{type,value,added_at}], mini_flow: bool}
-    🆕 mini_flow = মালিকের নতুন অ্যাড-ফ্লো টগল (ডাইরেক্ট-লিঙ্ক থেকে ফিরলে টেলিগ্রাম-মিনি অ্যাড → ক্লোজে ফাইল)"""
+    """📺 মনিটেক কনফিগ রিডার: {enabled: bool, entries: [{type,value,added_at}], mini_flow: bool, tads_placement: str}
+    🆕 mini_flow = মালিকের নতুন অ্যাড-ফ্লো টগল (ডাইরেক্ট-লিঙ্ক থেকে ফিরলে টেলিগ্রাম-মিনি অ্যাড → ক্লোজে ফাইল)
+    🆕 tads_placement = TADS Widget-এর numeric Placement ID (tads.ads.init-এ লাগে — প্যানেল থেকে সেভ হয়)"""
     try:
         cfg = await db.settings.find_one({"id": "monetag_ads"})
-        if not cfg: return {"enabled": False, "entries": [], "mini_flow": False}
+        # 🆕 ২৮শ রাউন্ড: mini_flow-এর ডিফল্ট ON — মালিক সুইচ থেকে বন্ধ করলে তবেই False ধরা হবে
+        if not cfg: return {"enabled": False, "entries": [], "mini_flow": True, "tads_placement": ""}
         return {"enabled": bool(cfg.get("enabled")), "entries": list(cfg.get("entries") or []),
-                "mini_flow": bool(cfg.get("mini_flow"))}
+                "mini_flow": bool(cfg.get("mini_flow", True)),
+                "tads_placement": str(cfg.get("tads_placement") or "")}
     except Exception:
-        return {"enabled": False, "entries": [], "mini_flow": False}
+        return {"enabled": False, "entries": [], "mini_flow": True, "tads_placement": ""}
 
 def _monetag_script_tag(value: str) -> str:
     """মনিটেক কোড-এন্ট্রি থেকে SDK <script> ট্যাগ: মালিক পুরো ট্যাগ পেস্ট করলে হুবহু সেটাই,
@@ -13026,6 +13252,7 @@ async def web_monetag_ads(d: dict = Body(...)):
                 if v.startswith(("http://", "https://")): links.append(v)
         return {"ok": True, "enabled": bool(cfg.get("enabled")), "codes": codes, "scripts": scripts, "links": links,
                 "mini_flow": bool(cfg.get("mini_flow")),  # 🆕 নতুন অ্যাড-ফ্লো টগল (মালিকের প্যানেল-সুইচ)
+                "tads_placement": str(cfg.get("tads_placement") or ""),  # 🆕 TADS Widget placement (fullscreen-অ্যাডের জন্য)
                 "direct_enabled": bool(await get_setting("direct_ads_enabled", True)),
                 "open_mode": str(await get_setting("ad_link_open_mode", "auto")),
                 # 🔴 ২৭শ রাউন্ড: ১৮+ অ্যাডের নিজস্ব সুইচ (auto = মিনি-ব্রাউজার সিস্টেমে, external = ডিফল্ট ব্রাউজারে)
@@ -13126,7 +13353,9 @@ async def admin_monetag_get(auth: bool = Depends(verify_admin)):
             # 🔴 ২৭শ রাউন্ড: ১৮+ অ্যাডের নিজস্ব সুইচ-স্টেটও প্যানেলে যায়
             "adult_open_mode": str(await get_setting("adult_open_mode", "auto")), "diag": diag,
             # 🆕 নতুন অ্যাড-ফ্লো টগল (মালিকের স্ক্রিনশট-নির্দেশ): ডাইরেক্ট-লিঙ্ক থেকে ফিরলে টেলিগ্রাম-মিনি অ্যাড
-            "mini_flow": bool(cfg.get("mini_flow"))}
+            "mini_flow": bool(cfg.get("mini_flow")),
+            # 🆕 TADS Widget placement ID (fullscreen-অ্যাড নেটিভ চালাতে লাগে)
+            "tads_placement": str(cfg.get("tads_placement") or "")}
 
 @app.post("/api/admin/monetag")
 async def admin_monetag(d: MonetagModel, auth: bool = Depends(verify_admin)):
@@ -13165,11 +13394,18 @@ async def admin_monetag(d: MonetagModel, auth: bool = Depends(verify_admin)):
             #         ২) মনিটেক/টেলিগ্রাম-মিনি অ্যাড শেষ হলে পরের মিনি-অ্যাড-স্ক্রিপ্টও চলবে, তারপর ফাইল।
             #   OFF → আগের নরমাল প্রসেস (ডাইরেক্ট-লিঙ্ক থেকে ফিরলেই ফাইল, অতিরিক্ত অ্যাড নেই)
             await db.settings.update_one({"id": "monetag_ads"}, {"$set": {"mini_flow": bool(d.enabled)}}, upsert=True)
+        elif d.action == "set_tads_placement":
+            # 🆕 TADS Widget placement ID (numeric) — TADS ক্যাবিনেট → Monetization → Widgets →
+            # widget বানালে যে আইডি মেলে সেটা এখানে সেভ; tads.ads.init({placement: ID})-তে লাগে।
+            # খালি দিলে TADS-স্ক্রিপ্ট তবুও head-এ চলে (signed open জমবে) — শুধু অ্যাড-প্লে স্কিপ হবে।
+            v = str(d.value or "").strip()[:40]
+            await db.settings.update_one({"id": "monetag_ads"}, {"$set": {"tads_placement": v}}, upsert=True)
         else: return {"ok": False, "msg": "bad_action"}
         cfg = await monetag_get_cfg()
         return {"ok": True, **cfg, "open_mode": str(await get_setting("ad_link_open_mode", "auto")),
                 "adult_open_mode": str(await get_setting("adult_open_mode", "auto")),
-                "mini_flow": bool(cfg.get("mini_flow"))}
+                "mini_flow": bool(cfg.get("mini_flow")),
+                "tads_placement": str(cfg.get("tads_placement") or "")}
     except Exception as e:
         return {"ok": False, "msg": str(e)}
 
