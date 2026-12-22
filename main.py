@@ -41,7 +41,7 @@ from aiogram.fsm.storage.memory import MemoryStorage
 from aiogram.fsm.storage.base import StorageKey  # 🆕 ব্যাচ-ডিবাউন্স টাস্কে FSM-কনটেক্সট পুনর্গঠনে লাগে
 from aiogram.dispatcher.middlewares.base import BaseMiddleware
 from aiogram.types import ErrorEvent
-from aiogram.exceptions import TelegramRetryAfter, TelegramAPIError, TelegramForbiddenError
+from aiogram.exceptions import TelegramRetryAfter, TelegramAPIError, TelegramForbiddenError, TelegramBadRequest, TelegramNotFound
 
 from motor.motor_asyncio import AsyncIOMotorClient
 from bson import ObjectId
@@ -59,6 +59,28 @@ ADMIN_PASS = os.getenv("ADMIN_PASS", "admin123")
 BOT_USERNAME = os.getenv("BOT_USERNAME", "MovieeBoxx_Bot")
 
 LOG_CHANNEL_ID = os.getenv("LOG_CHANNEL_ID", "-1004462840114")
+
+# ==========================================
+# 🔒 চ্যানেল-ভেরিফাই সিস্টেম (মালিকের নতুন নির্দেশ — রেফারেন্স বট "Moviee Link"-এর মতো):
+# ইউজার ফাইল চাইলে বট নিজে থেকেই দেখে — এই চ্যানেলগুলোর **সবগুলোতে** জয়েন আছে কি না।
+# জয়েন না থাকলে ফাইল নয় — "📢 Join our main channel first, then tap Verify ✅" প্রম্পট যাবে।
+# মালিকের দেওয়া ২টা চ্যানেল ডিফল্ট (১টা পাবলিক + ১টা প্রাইভেট); অ্যাডমিন প্যানেলের
+# "অ্যাড চ্যানেল" ট্যাব থেকে যত খুশি চ্যানেল যোগ/মুছে ফেলা যাবে (আনলিমিটেড, DB-তে সেভ হয়)।
+# ⚠️ বটকে প্রতিটা ভেরিফাই-চ্যানেলে অ্যাডমিন বানাতে হবে — নইলে মেম্বারশিপ চেক করা যাবে না।
+# ==========================================
+DEFAULT_VERIFY_CHANNELS = [
+    "https://t.me/SakibMovieBox",        # Join Channel 1 — পাবলিক চ্যানেল (মালিকের দেওয়া)
+    "https://t.me/+KFp7IV7VnzY5NzBl",    # Join Channel 2 — প্রাইভেট চ্যানেল / ইনভাইট-লিংক (মালিকের দেওয়া)
+]
+VERIFY_MEMBER_TTL_SEC = 30            # 🧠 মেম্বারশিপ-ক্যাশ (সেকেন্ড) — বারবার getChatMember ফ্লাড আটকায়;
+                                      # ✅ Verify বাটনে সবসময় ফ্রেশ চেক হয় (সদ্য-জয়েন ইউজারও সাথে সাথেই পাস)
+VERIFY_NOT_JOINED_TXT = "You have not joined yet."  # ✅ Verify-এ জয়েন না থাকলে পপ-আপ অ্যালার্ট (রেফারেন্স বটের মতো)
+
+# 😴 ইনঅ্যাকটিভ-সিস্টেম (মালিকের নতুন নির্দেশ): ভিউ এর নিচে নেমে গেলে মুভি "ইনঅ্যাকটিভ" —
+# প্যানেলের 😴 ইনঅ্যাকটিভ ট্যাবে লিস্ট + দৈনিক রিপোর্ট; 🟢 Active চাপলে শুধু লক-চ্যানেলে রি-পোস্ট (ব্রডকাস্ট নয়)
+INACTIVE_VIEW_THRESHOLD = int(os.getenv("INACTIVE_VIEW_THRESHOLD", "20"))  # ভিউ < ২০ = ইনঅ্যাকটিভ
+INACTIVE_REPORT_HOUR = int(os.getenv("INACTIVE_REPORT_HOUR", "10"))        # দৈনিক রিপোর্ট — সকাল ১০টা (সার্ভার-টাইম)
+INACTIVE_REPORT_LIMIT = 30                                                  # রিপোর্টে সর্বোচ্চ কয়টা মুভি
 
 # ==========================================
 # 💰 ডিফল্ট অ্যাড কনফিগ (Adsterra + Monetag)
@@ -471,6 +493,14 @@ async def seed_default_ads():
         if not adl_cfg:
             await db.settings.update_one({"id": "adult_direct_links"}, {"$set": {"links": DEFAULT_ADULT_DIRECT_LINKS}}, upsert=True)
             print(f"🔴 Seeded {len(DEFAULT_ADULT_DIRECT_LINKS)} default adult direct links.")
+        # 🔒 চ্যানেল-ভেরিফাই গেট (মালিকের নতুন নির্দেশ): মালিকের দেওয়া ২টা চ্যানেল (১ পাবলিক + ১ প্রাইভেট)
+        # প্রথমবার সিড হবে; পরে অ্যাডমিন প্যানেলের "অ্যাড চ্যানেল" ট্যাব থেকে যত খুশি যোগ/মুছে ফেলা যাবে —
+        # প্যানেল থেকে মুছলে রিস্টার্টে আর ফিরে আসবে না (ডাইরেক্ট-লিংকের মতোই এক-বার-সিড নিয়ম)।
+        vc_cfg = await db.settings.find_one({"id": "verify_channels"})
+        if not vc_cfg:
+            await db.settings.update_one({"id": "verify_channels"}, {"$set": {"channels": [
+                {"url": u, "added_at": datetime.datetime.utcnow()} for u in DEFAULT_VERIFY_CHANNELS]}}, upsert=True)
+            print(f"🔒 Seeded {len(DEFAULT_VERIFY_CHANNELS)} default verify channels (SakibMovieBox + private).")
         # 🎲 র‍্যান্ডম অ্যাড সিস্টেম মাইগ্রেশন (একবারই চলে): নতুন নরমাল ৫টা + অ্যাডাল্ট ৩টা ডাইরেক্ট লিংক
         # পুলে যোগ হয় ($addToSet — যেগুলো আগে থেকেই আছে সেগুলো ডুপ্লিকেট হবে না)
         mig = await db.settings.find_one({"id": "random_links_migrated"})
@@ -704,6 +734,7 @@ async def on_startup():
     asyncio.create_task(auto_lock_worker())
     asyncio.create_task(schedule_worker())  # ⏰ শিডিউল-কিউ ওয়ার্কার (মালিকের নতুন শিডিউল-সিস্টেম)
     asyncio.create_task(schedule_log_retry_worker())  # 🆕 ফেলড লগ-পোস্টের অটো-রিট্রাই (শিডিউল লগ-ফেল স্থায়ী সমাধান)
+    asyncio.create_task(inactive_report_worker())  # 😴 দৈনিক ইনঅ্যাকটিভ-রিপোর্ট (প্রতিদিন সকাল ১০টায় মালিককে কম-ভিউ লিস্ট)
     asyncio.create_task(self_pinger()) # ✅ এই লাইনটা যোগ করো
     # 🖼️ বট-প্রোফাইলের খালি "Description" লাইনে পরিষ্কার বর্ণনা বসাই (১ বার, স্টার্টআপে)
     # 📌 নোট: "X monthly users" ব্যাজটা টেলিগ্রাম নিজেই বটের আসল মান্থলি-অ্যাক্টিভ-ইউজার দেখে অটো দেখায় —
@@ -785,15 +816,22 @@ async def _start_flow(message: types.Message, state: FSMContext):
         if pending:
             m = await db.movies.find_one({"_id": ObjectId(payload)})
             if m:
-                ok, _ = await deliver_movie_file(uid, m)
-                if ok:
-                    delivered = True
-                    await db.movies.update_one({"_id": ObjectId(payload)}, {"$inc": {"clicks": 1}})
-                    await db.user_unlocks.update_one({"user_id": uid, "movie_id": payload}, {"$set": {"unlocked_at": now}}, upsert=True)
-                    # 🛡️ গেট-ফানেল: ওয়েব অ্যাপে ভেরিফাই হওয়া গেটগুলো এখানে খরচ হিসেবে ধরা হলো
-                    try: await gate_consume(uid, payload)
-                    except Exception: pass
-                    await db.pending_files.delete_one({"_id": pending["_id"]})
+                # 🔒 চ্যানেল-ভেরিফাই গেট (মালিকের নতুন নির্দেশ): সব ভেরিফাই-চ্যানেলে জয়েন না থাকলে
+                # ফাইল নয় — "📢 Join our main channel first, then tap Verify ✅" প্রম্পট যাবে;
+                # ইউজার জয়েন করে ✅ Verify চাপলেই ফাইল ডেলিভারি হবে (pending_files রেকর্ড ততক্ষণ থাকবে)
+                _v_ok, _ = await check_user_verified(uid)
+                if not _v_ok:
+                    await send_verify_prompt(uid, movie_id=payload, title=m.get("title"))
+                else:
+                    ok, _ = await deliver_movie_file(uid, m)
+                    if ok:
+                        delivered = True
+                        await db.movies.update_one({"_id": ObjectId(payload)}, {"$inc": {"clicks": 1}})
+                        await db.user_unlocks.update_one({"user_id": uid, "movie_id": payload}, {"$set": {"unlocked_at": now}}, upsert=True)
+                        # 🛡️ গেট-ফানেল: ওয়েব অ্যাপে ভেরিফাই হওয়া গেটগুলো এখানে খরচ হিসেবে ধরা হলো
+                        try: await gate_consume(uid, payload)
+                        except Exception: pass
+                        await db.pending_files.delete_one({"_id": pending["_id"]})
             else:
                 # মুভিটি আর DB-তে নেই → পেন্ডিং রেকর্ড মুছে ফেলা হলো
                 await db.pending_files.delete_one({"_id": pending["_id"]})
@@ -810,21 +848,28 @@ async def _start_flow(message: types.Message, state: FSMContext):
         else:
             user_row = await db.users.find_one({"user_id": uid})
             if user_row:
-                # 🚫 মালিকের নির্দেশ: "এই তো আপনার ফাইল!" পয়েন্টার-মেসেজটা আর যাবেই না —
-                # START চাপলেই বারবার/দুইবার একই লেখা এসে ইউজার বিরক্ত হত। ফাইল বট-চ্যাটেই
-                # থাকে (ওপরে স্ক্রল করলেই মিলবে), তাই আলাদা কোনো লেখা পাঠানোর দরকারই নেই।
-                recent = await db.user_unlocks.find_one({
-                    "user_id": uid, "movie_id": movie_id,
-                    "unlocked_at": {"$gte": now - datetime.timedelta(minutes=10)}})
-                if not recent:
-                    ok, _ = await deliver_movie_file(uid, m)
-                    if ok:
-                        await db.movies.update_one({"_id": ObjectId(movie_id)}, {"$inc": {"clicks": 1}})
-                        await db.user_unlocks.update_one({"user_id": uid, "movie_id": movie_id}, {"$set": {"unlocked_at": now}}, upsert=True)
-                        # ✅ ফাইল সদ্য ডেলিভারি হলো — ওয়েলকাম/কনফার্মেশন কিছুই পাঠানো হবে না (সাইলেন্ট)
-                        delivered = True
-                # ডেলিভারি ব্যর্থ/সদ্য-ডেলিভারি থাকলেও কোনো মেসেজ যাবে না — পুরাতন ইউজার সাইলেন্ট থাকবে
-                payload = ""  # ফাইল নিজেই চ্যাটে আছে — Watch Now বাটন-ওভাররাইডের দরকার নেই
+                # 🔒 চ্যানেল-ভেরিফাই গেট (মালিকের নতুন নির্দেশ): সব ভেরিফাই-চ্যানেলে জয়েন না থাকলে
+                # ফাইল নয় — "📢 Join our main channel first, then tap Verify ✅" প্রম্পটই এবারের উত্তর
+                _v_ok, _ = await check_user_verified(uid)
+                if not _v_ok:
+                    await send_verify_prompt(uid, movie_id=movie_id, title=m.get("title"))
+                    delivered = True  # প্রম্পট-ই এ-স্টার্টের উত্তর — ওয়েলকাম টেক্সট আর যাবে না
+                else:
+                    # 🚫 মালিকের নির্দেশ: "এই তো আপনার ফাইল!" পয়েন্টার-মেসেজটা আর যাবেই না —
+                    # START চাপলেই বারবার/দুইবার একই লেখা এসে ইউজার বিরক্ত হত। ফাইল বট-চ্যাটেই
+                    # থাকে (ওপরে স্ক্রল করলেই মিলবে), তাই আলাদা কোনো লেখা পাঠানোর দরকারই নেই।
+                    recent = await db.user_unlocks.find_one({
+                        "user_id": uid, "movie_id": movie_id,
+                        "unlocked_at": {"$gte": now - datetime.timedelta(minutes=10)}})
+                    if not recent:
+                        ok, _ = await deliver_movie_file(uid, m)
+                        if ok:
+                            await db.movies.update_one({"_id": ObjectId(movie_id)}, {"$inc": {"clicks": 1}})
+                            await db.user_unlocks.update_one({"user_id": uid, "movie_id": movie_id}, {"$set": {"unlocked_at": now}}, upsert=True)
+                            # ✅ ফাইল সদ্য ডেলিভারি হলো — ওয়েলকাম/কনফার্মেশন কিছুই পাঠানো হবে না (সাইলেন্ট)
+                            delivered = True
+                    # ডেলিভারি ব্যর্থ/সদ্য-ডেলিভারি থাকলেও কোনো মেসেজ যাবে না — পুরাতন ইউজার সাইলেন্ট থাকবে
+                    payload = ""  # ফাইল নিজেই চ্যাটে আছে — Watch Now বাটন-ওভাররাইডের দরকার নেই
             else:
                 # নতুন ইউজার f_ লিংকে এলে স্বাভাবিক রেজিস্ট্রেশন হবে; Watch Now বাটন ওই মুভির পেজ খুলবে
                 payload = movie_id
@@ -951,6 +996,17 @@ async def _start_flow(message: types.Message, state: FSMContext):
     # ব্লকেই ডেলিভারি হয়ে যায় — সেক্ষেত্রেও এখানে বট একদম চুপ থাকবে, কোনো লেখা যাবে না।
     if delivered:
         return
+
+    # 🔒 চ্যানেল-ভেরিফাই গেট (মালিকের নতুন নির্দেশ — রেফারেন্স বটের মতো): /start দিলে ইউজার সব
+    # ভেরিফাই-চ্যানেলে জয়েন না থাকলে ওয়েলকাম-মেনুর বদলে "📢 Join our main channel first, then
+    # tap Verify ✅" প্রম্পট যাবে — জয়েন করে Verify চাপলে তারপর থেকে সব ফিচার নরমাল চলবে।
+    # 🛡️ অ্যাডমিনরা গেটের বাইরে — তাদের /start সবসময় নরমাল ওয়েলকাম দেখাবে।
+    if uid not in admin_cache:
+        _v_ok, _ = await check_user_verified(uid)
+        if not _v_ok:
+            try: await send_verify_prompt(uid, movie_id=None, title=None)
+            except Exception: pass
+            return
 
     tg_cfg = await db.settings.find_one({"id": "tg_link"})
     tg_link = tg_cfg.get("url", "https://t.me/addlist/MwbWNafSFK4yZjhl") if tg_cfg else "https://t.me/addlist/MwbWNafSFK4yZjhl"
@@ -1755,9 +1811,65 @@ async def send_reply_to_user(m: types.Message, state: FSMContext):
     if user_id:
         try:
             await m.copy_to(chat_id=user_id)
-            await m.answer("✅ রিপ্লাই পাঠানো হয়েছে!")
+            await m.answer("✅ রিপ্লাই পাঠানো হয়েছে!")
         except:
-            await m.answer("❌ রিপ্লাই পাঠাতে ব্যর্থ হয়েছে।")
+            await m.answer("❌ রিপ্লাই পাঠাতে ব্যর্থ হয়েছে।")
+
+# ==========================================
+# 🔒 চ্যানেল-ভেরিফাই গেট — ✅ Verify বাটন-হ্যান্ডলার (মালিকের নতুন নির্দেশ):
+# সব ভেরিফাই-চ্যানেলে জয়েন থাকলে ফাইল ডেলিভারি; না থাকলে রেফারেন্স বটের মতোই
+# "You have not joined yet." পপ-আপ অ্যালার্ট — যতক্ষণ সবগুলো চ্যানেলে না থাকবে ততক্ষণ ফাইল নয়।
+# ==========================================
+@dp.callback_query(F.data.startswith("vrfy_"))
+async def verify_channel_cb(c: types.CallbackQuery):
+    uid = c.from_user.id
+    if uid in banned_cache:
+        return await c.answer("🚫 আপনাকে ব্যান করা হয়েছে।", show_alert=True)
+    movie_id = c.data[5:]  # "vrfy_<movie_id>" — "0" মানে সাধারণ ভেরিফাই (/start-প্রম্পট)
+    # ✅ Verify-এ সবসময় ফ্রেশ চেক (ক্যাশ বাদ) — সদ্য-জয়েন ইউজারও সাথে সাথেই পাস করবে; 🛡️ অ্যাডমিন বাইপাস
+    ok, _missing = (True, []) if uid in admin_cache else await check_user_verified(uid, fresh=True)
+    if not ok:
+        # 🎯 মালিকের নির্দেশ-ফলোআপ: অ্যালার্টে কোন/কোন চ্যানেল এখনো বাকি — সেটাও দেখাই
+        # (ইউজার বুঝতে পারে ঠিক কোনটায় জয়েন করতে হবে; বট-সাইড ফেল-ওপেন চ্যানেল এখানে আসে না)
+        _extra = ""
+        try:
+            _chs = await get_verify_channels()
+            _names = [f"Channel {_mi}" for _mi, _mch in enumerate(_chs, 1)
+                      if any(str(_mch.get("url") or "") == str(_x.get("url") or "") for _x in _missing)]
+            if _names: _extra = "\n\n⚠️ বাকি আছে: " + ", ".join(_names)
+        except Exception:
+            pass
+        return await c.answer(VERIFY_NOT_JOINED_TXT + _extra, show_alert=True)
+    _done_txt = ("✅ <b>ভেরিফাই সম্পন্ন!</b>\n\n🎉 এখন আপনি আমাদের সব মুভি নিতে পারবেন — "
+                 "যেকোনো মুভির নাম লিখে পাঠান বা মিনি-অ্যাপ খুলুন!")
+    if movie_id and movie_id != "0" and ObjectId.is_valid(movie_id):
+        m = await db.movies.find_one({"_id": ObjectId(movie_id)})
+        if m:
+            ok_d, _reason = await deliver_movie_file(uid, m)
+            if ok_d:
+                _now = datetime.datetime.utcnow()
+                await db.movies.update_one({"_id": ObjectId(movie_id)}, {"$inc": {"clicks": 1}})
+                await db.user_unlocks.update_one({"user_id": uid, "movie_id": movie_id}, {"$set": {"unlocked_at": _now}}, upsert=True)
+                # 🛡️ ওয়েব অ্যাপে ভেরিফাই হওয়া অ্যাড-গেট এখানে খরচ হিসেবে ধরা হলো (গেট-ফানেল অক্ষত)
+                try: await gate_consume(uid, movie_id)
+                except Exception: pass
+                try: await db.pending_files.delete_many({"user_id": uid})
+                except Exception: pass
+                _done_txt = (f"✅ <b>ভেরিফাই সম্পন্ন!</b>\n\n🎬 <b>{html.escape(str(m.get('title') or ''))}</b> "
+                             "— আপনার ফাইল নিচে পাঠানো হয়েছে, চেক করুন! 🎉")
+            else:
+                return await c.answer("⚠️ ফাইল পাঠানো যায়নি — একটু পরে আবার Verify চাপুন।", show_alert=True)
+    else:
+        try: await db.pending_files.delete_many({"user_id": uid})
+        except Exception: pass
+    # 🧹 প্রম্পট-মেসেজটাই সাকসেস-লেখায় বদলে যাবে (চ্যাট পরিষ্কার থাকবে)
+    try:
+        if c.message:
+            await c.message.edit_text(_done_txt, parse_mode="HTML", disable_web_page_preview=True)
+    except Exception:
+        pass
+    try: await c.answer("✅ Verified!")
+    except Exception: pass
 
 # ==========================================
 # 7. Admin Commands & Movie Upload
@@ -1798,8 +1910,53 @@ async def set_delete_time(m: types.Message):
     try:
         minutes = int(m.text.split()[1])
         await db.settings.update_one({"id": "del_time"}, {"$set": {"minutes": minutes}}, upsert=True)
-        await m.answer(f"✅ অটো-ডিলিট টাইম <b>{minutes} মিনিট</b> এ সেট করা হয়েছে।", parse_mode="HTML")
+        await m.answer(f"✅ অটো-ডিলিট টাইম <b>{minutes} মিনিট</b> এ সেট করা হয়েছে।", parse_mode="HTML")
     except: await m.answer("⚠️ /settime 60 (মিনিট লিখুন)", parse_mode="HTML")
+
+@dp.message(Command("bindchannel"))
+async def bind_channel_cmd(m: types.Message):
+    # 🔗 প্রাইভেট ভেরিফাই-চ্যানেল বাইন্ড (Bot API ইনভাইট-লিংক সরাসরি রিজলভ করতে পারে না —
+    # বট অ্যাডমিন থাকলেও)। নিয়ম: প্রাইভেট চ্যানেলের **যেকোনো পোস্ট** বটে ফরোয়ার্ড করে তাতে
+    # **রিপ্লাই** দিয়ে /bindchannel লিখুন — বট ফরোয়ার্ড-অরিজিন থেকে চ্যাট-আইডি নিয়ে
+    # ভেরিফাই-এন্ট্রিতে বাইন্ড করে দেবে। একাধিক প্রাইভেট চ্যানেল হলে: /bindchannel <লিংক>
+    if m.from_user.id not in admin_cache: return
+    target = m.reply_to_message
+    chat = None
+    if target:
+        _origin = getattr(target, "forward_origin", None)
+        chat = getattr(_origin, "chat", None) if _origin is not None else None
+        if chat is None: chat = getattr(target, "forward_from_chat", None)  # পুরনো-ফরম্যাট ফরোয়ার্ড
+    if chat is None:
+        return await m.answer(
+            "🔗 <b>প্রাইভেট চ্যানেল বাইন্ড করার নিয়ম:</b>\n\n"
+            "১️⃣ প্রাইভেট চ্যানেলের <b>যেকোনো একটা পোস্ট</b> এই বটে ফরোয়ার্ড করুন\n"
+            "২️⃣ সেই ফরোয়ার্ড করা মেসেজে <b>রিপ্লাই</b> দিয়ে <code>/bindchannel</code> লিখুন\n\n"
+            "💡 চ্যানেলে নতুন কোনো পোস্ট দিলেও বট লিংক মিললে <b>নিজে থেকেই</b> বাইন্ড করে নেয়।\n"
+            "📌 একাধিক প্রাইভেট চ্যানেল বাইন্ড করতে চাইলে রিপ্লাইয়ে লিখুন: <code>/bindchannel https://t.me/+xxxx</code>",
+            parse_mode="HTML")
+    if getattr(chat, "type", "") != "channel":
+        return await m.answer("⚠️ এটা চ্যানেলের পোস্ট না — শুধু <b>চ্যানেল</b> থেকে ফরোয়ার্ড করা পোস্টে কাজ করে।", parse_mode="HTML")
+    # 🛡️ বট সত্যিই ওই চ্যানেলে অ্যাডমিন কি না যাচাই
+    try:
+        _mb = await bot.get_chat_member(chat.id, bot.id)
+        if getattr(_mb, "status", "") not in ("administrator", "creator"):
+            return await m.answer("⚠️ বট ওই চ্যানেলে <b>অ্যাডমিন না</b> — আগে বটকে অ্যাডমিন বানান, তারপর /bindchannel দিন।", parse_mode="HTML")
+    except Exception as e:
+        return await m.answer(f"⚠️ চ্যানেল যাচাই ব্যর্থ: <code>{html.escape(str(e)[:100])}</code>\nবটকে চ্যানেলে অ্যাডমিন বানিয়ে আবার চেষ্টা করুন।", parse_mode="HTML")
+    _parts = (m.text or "").split()
+    _entry_url = _parts[1].strip() if len(_parts) > 1 else ""
+    ok_b, bound_url = await bind_verify_channel_to_chat(_entry_url, chat.id)
+    if not ok_b:
+        chs = await get_verify_channels()
+        _unres = [c.get("url") for c in chs if _is_invite_link_entry(c) and not c.get("chat_id")]
+        if not _unres:
+            return await m.answer("✅ সব ভেরিফাই-চ্যানেল আগে থেকেই ঠিকভাবে বাউন্ড আছে — কিছু করার নেই।", parse_mode="HTML")
+        return await m.answer("⚠️ কোন এন্ট্রিতে বাইন্ড করবো বোঝা যায়নি (একাধিক আনরিজলভড প্রাইভেট চ্যানেল আছে)।\nফরোয়ার্ড-পোস্টে রিপ্লাই দিয়ে লিখুন:\n" +
+                              "\n".join(f"• <code>/bindchannel {html.escape(str(u))}</code>" for u in _unres[:10]), parse_mode="HTML")
+    await m.answer(f"✅ <b>বাইন্ড সম্পন্ন!</b>\n\n📢 চ্যানেল: <b>{html.escape(str(getattr(chat, 'title', '') or ''))}</b>\n"
+                   f"🆔 চ্যাট-আইডি: <code>{chat.id}</code>\n🔗 এন্ট্রি: <code>{html.escape(str(bound_url))}</code>\n\n"
+                   "এখন থেকে এই চ্যানেলের মেম্বারশিপ-চেক কাজ করবে। অ্যাডমিন প্যানেলের <b>অ্যাড চ্যানেল</b> ট্যাবে স্ট্যাটাস ✅ দেখতে পারবেন।",
+                   parse_mode="HTML")
 
 @dp.message(Command("addlink"))
 async def add_link_cmd(m: types.Message):
@@ -2953,6 +3110,107 @@ async def send_log_post(data, selected_cats, movie_id):
         return False, str(_e)
 
 
+# ==========================================
+# 😴 ইনঅ্যাকটিভ-সিস্টেম (মালিকের নতুন নির্দেশ):
+# • ভিউ ২০-এর কম এমন মুভি = ইনঅ্যাকটিভ → প্যানেলের 😴 ট্যাবে লিস্ট (টাইটেল-ভিত্তিক, কম-ভিউ আগে)
+# • 🟢 Active চাপলে ওই মুভি সাথে সাথে **লক চ্যানেলে** (LOG_CHANNEL_ID) আবার পোস্ট হয় —
+#   ব্রডকাস্ট নয়, শুধু লক-চ্যানেল-পোস্ট (মালিকের স্পষ্ট নির্দেশ)
+# • প্রতিদিন সকাল ১০টায় মালিককে কম-ভিউ মুভির রিপোর্ট যাবে — রি-অ্যাকটিভ করার পরও ভিউ না বাড়লে
+#   পরের দিনের রিপোর্টে আবার দেখাবে (লাইভ ভিউ থেকে প্রতিদিন ফ্রেশ হিসাব)
+# ==========================================
+async def get_inactive_movies(limit: int = 100):
+    """📋 টাইটেল-ভিত্তিক ইনঅ্যাকটিভ লিস্ট: একই টাইটেলের সব পার্টের ভিউ যোগ করে < থ্রেশহোল্ড গুলো, কম-ভিউ আগে।"""
+    try:
+        rows = await db.movies.aggregate([
+            {"$group": {"_id": "$title",
+                        "doc_id": {"$first": {"$toString": "$_id"}},
+                        "views": {"$sum": "$views"},
+                        "clicks": {"$sum": "$clicks"},
+                        "parts": {"$sum": 1},
+                        "reposts": {"$sum": {"$ifNull": ["$repost_count", 0]}},
+                        "last_active": {"$max": "$last_activated_at"},
+                        "cats": {"$first": {"$ifNull": ["$categories", []]}}}},
+            {"$match": {"views": {"$lt": INACTIVE_VIEW_THRESHOLD}}},
+            {"$sort": {"views": 1, "clicks": 1}},
+            {"$limit": limit}
+        ]).to_list(limit)
+        return rows
+    except Exception as e:
+        print(f"⚠️ get_inactive_movies error: {e}")
+        return []
+
+async def reactivate_movie_by_doc(doc_id: str):
+    """🟢 একটা মুভি-ডক থেকে টাইটেল ধরে পুরো মুভিটা লক-চ্যানেলে আবার পোস্ট করে
+    (একই ফরম্যাট: পোস্টার + New Movie Uploaded + Watch Now — নতুন আপলোডের মতোই দেখাবে)।
+    রিটার্ন: (সফল?, মেসেজ)"""
+    try:
+        mdoc = await db.movies.find_one({"_id": ObjectId(doc_id)})
+        if not mdoc: return False, "মুভি ডাটাবেজে পাওয়া যায়নি"
+        title = str(mdoc.get("title") or "")
+        if not title: return False, "মুভির টাইটেল নেই"
+        # একই টাইটেলের সব পার্ট → একটাই রি-পোস্ট (কোয়ালিটিগুলো একত্রে, আপলোডের মতো)
+        docs = await db.movies.find({"title": title}).to_list(500)
+        _quals = list(dict.fromkeys(str(d.get("quality") or "HD") for d in docs if d.get("quality")))
+        data = {"title": title,
+                "photo_id": next((d.get("photo_id") for d in docs if d.get("photo_id")), None),
+                "files": [{"quality": q} for q in _quals]}
+        cats = next((d.get("categories") for d in docs if d.get("categories")), [])
+        ok_p, err_p = await send_log_post(data, cats or [], str(mdoc["_id"]))
+        if not ok_p:
+            return False, f"লক-চ্যানেলে পোস্ট ব্যর্থ: {err_p or 'unknown'}"
+        # রি-অ্যাকটিভেশন হিসাব: টাইটেলের সব ডকে কাউন্ট + শেষ-Active টাইম (প্যানেলে দেখায়)
+        await db.movies.update_many({"title": title},
+                                    {"$inc": {"repost_count": 1},
+                                     "$set": {"last_activated_at": datetime.datetime.utcnow()}})
+        return True, f"🎬 {title} — লক চ্যানেলে আবার পোস্ট হয়ে গেছে ✅"
+    except Exception as e:
+        return False, str(e)
+
+async def send_inactive_report():
+    """😴 দৈনিক রিপোর্ট: ভিউ-কম মুভির লিস্ট মালিককে (প্রতিদিন একবার — inactive_report_worker থেকে)।
+    রি-অ্যাকটিভ করার পরও ভিউ কম থাকলে পরের দিনের রিপোর্টে আবার আসবে — লাইভ-ভিউ থেকে ফ্রেশ হিসাব।"""
+    try:
+        rows = await get_inactive_movies(INACTIVE_REPORT_LIMIT)
+        if not rows:
+            text = (f"😴 <b>ইনঅ্যাকটিভ রিপোর্ট</b> — প্রতিদিনের চেক\n\n"
+                    f"🎉 ভালো খবর! ভিউ <b>{INACTIVE_VIEW_THRESHOLD}</b>-এর কম এমন কোনো মুভি নেই — সব মুভি ভালো চলছে।")
+        else:
+            _lines = []
+            for r in rows:
+                _t = html.escape(str(r.get("_id") or "Untitled"), quote=False)[:60]
+                _rp = f" | 🔄 {int(r.get('reposts') or 0)} বার রি-অ্যাকটিভ" if (r.get("reposts") or 0) > 0 else ""
+                _lines.append(f"• <b>{_t}</b> — 👁 {int(r.get('views') or 0)} ভিউ | 📥 {int(r.get('clicks') or 0)}{_rp}")
+            text = (f"😴 <b>ইনঅ্যাকটিভ রিপোর্ট</b> — প্রতিদিনের চেক\n\n"
+                    f"নিচের <b>{len(rows)}টা মুভিতে</b> ভিউ <b>{INACTIVE_VIEW_THRESHOLD}</b>-এর কম (কম-ভিউ আগে):\n\n"
+                    + "\n".join(_lines)
+                    + f"\n\n💡 অ্যাডমিন প্যানেলের <b>😴 ইনঅ্যাকটিভ</b> ট্যাব থেকে <b>🟢 Active</b> চাপলে ওই মুভি সাথে সাথে লক চ্যানেলে আবার পোস্ট হয়ে যাবে।\n"
+                      f"(রি-অ্যাকটিভ করার পরও ভিউ কম থাকলে পরের রিপোর্টে আবার দেখাবে — সর্বোচ্চ {INACTIVE_REPORT_LIMIT}টা/দিন)")
+        _target = OWNER_ID or next(iter(admin_cache), None)
+        if not _target:
+            print("⚠️ inactive report: পাঠানোর মালিক/অ্যাডমিন পাওয়া যায়নি"); return
+        await bot.send_message(_target, text, parse_mode="HTML", disable_web_page_preview=True)
+        print(f"😴 দৈনিক ইনঅ্যাকটিভ-রিপোর্ট পাঠানো হলো ({len(rows)}টা মুভি) → {_target}")
+    except TelegramForbiddenError:
+        print("⚠️ inactive report: বট-মালিক চ্যাট ব্লক/স্টার্ট দেয়নি")
+    except Exception as e:
+        print(f"⚠️ inactive report error: {e}")
+
+async def inactive_report_worker():
+    # 😴 মালিকের নতুন নির্দেশ: প্রতিদিন একবার (সকাল ১০টা, সার্ভার-টাইম) কম-ভিউ মুভির রিপোর্ট
+    while True:
+        try:
+            _now = datetime.datetime.now()
+            _target = _now.replace(hour=INACTIVE_REPORT_HOUR, minute=0, second=0, microsecond=0)
+            if _target <= _now: _target += datetime.timedelta(days=1)
+            await asyncio.sleep((_target - _now).total_seconds())
+            await send_inactive_report()
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            print(f"⚠️ inactive report worker error: {e}")
+            await asyncio.sleep(300)  # এরর হলে ৫ মিনিট পর আবার চেষ্টা
+
+
 # নতুন মুভি হিসেবে ব্রডকাস্ট করার ফাংশন (DB + লগ পোস্ট + সব ইউজারকে নোটিফিকেশন)
 @dp.callback_query(F.data == "action_new_bcast")
 async def action_new_broadcast(c: types.CallbackQuery, state: FSMContext):
@@ -3875,6 +4133,8 @@ async def admin_panel_ui(request: Request, auth: bool = Depends(verify_admin)):
                 <button class="tab-btn" data-tab="coins" onclick="showTab('coins', this)"><i class="fa-solid fa-coins"></i> কয়েন</button>
                 <button class="tab-btn" data-tab="vip" onclick="showTab('vip', this)"><i class="fa-solid fa-crown"></i> VIP</button>
                 <button class="tab-btn" data-tab="ads" onclick="showTab('ads', this)"><i class="fa-solid fa-bullhorn"></i> অ্যাডস ম্যানেজার</button>
+                <button class="tab-btn" data-tab="vchannels" onclick="showTab('vchannels', this)"><i class="fa-solid fa-lock"></i> অ্যাড চ্যানেল</button>
+                <button class="tab-btn" data-tab="inactive" onclick="showTab('inactive', this)"><i class="fa-solid fa-moon"></i> ইনঅ্যাকটিভ</button>
                 <button class="tab-btn" data-tab="gate" onclick="showTab('gate', this)"><i class="fa-solid fa-shield-halved"></i> গেট সেটিংস</button>
                 <button class="tab-btn" data-tab="schedule" onclick="showTab('schedule', this)"><i class="fa-solid fa-clock"></i> শিডিউল</button>
                 <button class="tab-btn" data-tab="movies" onclick="showTab('movies', this)"><i class="fa-solid fa-film"></i> মুভি</button>
@@ -4158,6 +4418,38 @@ async def admin_panel_ui(request: Request, auth: bool = Depends(verify_admin)):
                         </div>
                         <div class="note">🔓 <b>আনলক-নিয়ম (অটো):</b> ১-২ কোয়ালিটির মুভিতে 'বিজ্ঞাপন দেখে আনলক' অপশন বন্ধ — শুধু প্রতি-কোয়ালিটি কয়েন + বন্ধু-শেয়ার; ৩+ কোয়ালিটিতে অ্যাডস-অপশন অটো চালু। মুভি-ট্যাব → এডিটে প্রতি-মুভি ম্যানুয়াল সুইচও আছে (সবসময় চালু/বন্ধ)। 👥 বন্ধু-আনলক শুধু <b>নতুন</b> বন্ধুতে হয়; পুরনো বন্ধু ক্লিক করলে ইউজারকে বার্তা যায়।</div>
                     </div>
+                </div>
+            </section>
+
+            <!-- ═══════════════ 🔒 অ্যাড চ্যানেল (চ্যানেল-ভেরিফাই গেট — মালিকের নতুন আলাদা লেআউট) ═══════════════ -->
+            <section id="sec-vchannels" class="sec">
+                <h2 class="sec-title"><i class="fa-solid fa-lock"></i> অ্যাড চ্যানেল — ভেরিফাই গেট</h2>
+                <div class="card">
+                    <div class="note" style="margin-bottom:12px;">📢 <b>এই ট্যাবে যত খুশি চ্যানেল অ্যাড করতে পারবেন (আনলিমিটেড)।</b> ইউজার ফাইল নিতে গেলে বট নিজে থেকেই দেখবে — এই সবগুলো চ্যানেলে জয়েন আছে কি না। জয়েন না থাকলে বট পাঠাবে "📢 Join our main channel first, then tap Verify ✅" — সব চ্যানেলে জয়েন করে <b>✅ Verify</b> চাপলেই ফাইল যাবে; না থাকলে ইউজার দেখবে <b>"You have not joined yet."</b> পপ-আপ।<br>🔗 <b>প্রাইভেট চ্যানেল (t.me/+...) চেনার নিয়ম:</b> Bot API ইনভাইট-লিংক সরাসরি খুঁজে পায় না (বট অ্যাডমিন থাকলেও)। তাই — ① চ্যানেলে <b>একটা পোস্ট দিলেই বট অটো-বাইন্ড</b> করে নেয় (লিংক মিললে), অথবা ② চ্যানেলের যেকোনো পোস্ট বটে <b>ফরোয়ার্ড</b> করে তাতে <b>রিপ্লাই</b> দিয়ে <code>/bindchannel</code> লিখুন। প্রতিটা চ্যানেলে বটকে অ্যাডমিন রাখতেই হবে — নইলে মেম্বারশিপ চেক হবে না।</div>
+                    <div class="row" style="flex-wrap:wrap; gap:10px; margin-bottom:14px;">
+                        <button class="btn btn-grad" onclick="vChannelAdd()"><i class="fa-solid fa-plus"></i> নতুন চ্যানেল অ্যাড করুন</button>
+                        <button class="btn btn-ghost" onclick="loadVChannels()"><i class="fa-solid fa-rotate"></i> রিফ্রেশ / স্ট্যাটাস চেক</button>
+                    </div>
+                    <table>
+                        <thead><tr><th>#</th><th>চ্যানেল লিংক</th><th>চ্যাট আইডি</th><th>স্ট্যাটাস</th><th>অ্যাকশন</th></tr></thead>
+                        <tbody id="vchTableBody"><tr><td colspan="5" class="empty">লোড হচ্ছে...</td></tr></tbody>
+                    </table>
+                </div>
+            </section>
+
+            <!-- ═══════════════ 😴 INACTIVE (মালিকের নতুন নির্দেশ) ═══════════════ -->
+            <section id="sec-inactive" class="sec">
+                <h2 class="sec-title"><i class="fa-solid fa-moon"></i> ইনঅ্যাকটিভ — কম-ভিউ মুভি</h2>
+                <div class="card">
+                    <div class="note" style="margin-bottom:12px;">😴 <b>যেসব মুভিতে ভিউ <span id="inactThr">২০</span>-এর কম</b> — সেগুলো এই লিস্টে আসবে (কম-ভিউ আগে, টাইটেল-ভিত্তিক — একই মুভির সব পার্টের ভিউ একত্রে গোনা হয়)। প্রতিদিন সকাল ১০টায় এই লিস্টের <b>রিপোর্ট মালিককে বট-চ্যাটে</b> পাঠানো হয়। 🟢 <b>Active</b> চাপলে ওই মুভি সাথে সাথে <b>লক চ্যানেলে</b> আবার পোস্ট হয়ে যাবে (পোস্টার + Watch Now সহ, নতুন আপলোডের মতোই) — <b>ব্রডকাস্ট যাবে না</b>, শুধু লক-চ্যানেল-পোস্ট। রি-অ্যাকটিভ করার পরও ভিউ কম থাকলে পরের দিনের রিপোর্টে আবার দেখাবে — হিসাব প্রতিদিন লাইভ-ভিউ থেকে ফ্রেশ হয়।</div>
+                    <div class="row" style="flex-wrap:wrap; gap:10px; margin-bottom:14px;">
+                        <button class="btn btn-ghost" onclick="loadInactive()"><i class="fa-solid fa-rotate"></i> রিফ্রেশ</button>
+                        <button class="btn btn-grad" onclick="sendInactiveReportNow()"><i class="fa-solid fa-paper-plane"></i> রিপোর্ট এখনই পাঠান</button>
+                    </div>
+                    <table>
+                        <thead><tr><th>#</th><th>মুভি</th><th>👁 ভিউ</th><th>📥 ডাউনলোড</th><th>🔄 রি-অ্যাকটিভ</th><th>অ্যাকশন</th></tr></thead>
+                        <tbody id="inactTableBody"><tr><td colspan="6" class="empty">লোড হচ্ছে...</td></tr></tbody>
+                    </table>
                 </div>
             </section>
 
@@ -4598,6 +4890,8 @@ async def admin_panel_ui(request: Request, auth: bool = Depends(verify_admin)):
                 btn.classList.add('active');
                 if (name === 'overview') { fetchStats(); fetchFunnel(); }
                 if (name === 'ads') fetchConfig();
+                if (name === 'vchannels') loadVChannels();  // 🔒 অ্যাড চ্যানেল (চ্যানেল-ভেরিফাই গেট) ট্যাব খুললেই লোড
+                if (name === 'inactive') loadInactive();  // 😴 ইনঅ্যাকটিভ ট্যাব খুললেই কম-ভিউ লিস্ট লোড
                 if (name === 'gate') { fetchConfig(); loadSeriesPerPage(); }  // 🎬 সিরিজ পেজিনেশন সেটিং-ও লোড
                 if (name === 'gate') { loadAdminContact(); loadDisplaySettings(); }  // 🎧 অ্যাডমিন কন্টাক্ট + 🧭 ডিসপ্লে সেটিংস-ও লোড
                 if (name === 'broadcast') loadBroadcasts();  // 📢 ব্রডকাস্ট ট্যাব খুললেই লোড (মালিকের নতুন নির্দেশ)
@@ -5225,13 +5519,13 @@ async def admin_panel_ui(request: Request, auth: bool = Depends(verify_admin)):
                     '<td><strong>' + (r.title || '') + '</strong>' + (r.year ? ' <small style="color:var(--mut)">(' + r.year + ')</small>' : '') + (g.count > 1 ? ' <span class="req-count-badge">' + g.count + ' বার</span>' : '') + '</td>' +
                     '<td>' + (r.name || 'User') + ' ' + (r.username || '') + '<br><small style="color:var(--mut)">ID: ' + r.uid + '</small></td>' +
                     '<td><small style="color:var(--mut)">' + new Date(r.created_at).toLocaleDateString() + '</small></td>' +
-                    '<td>' + (r.status === 'done' ? '<span class="badge b-green">✅ Done</span>' : '<span class="badge b-blue">⏳ Pending</span>') + '</td>' +
+                    '<td>' + (r.status === 'done' ? '<span class="badge b-green">✅ Done</span>' : ('<span class="badge b-blue">⏳ Pending</span>' + (r.replied ? ' <span class="badge b-green">👤 রিপ্লাইড</span>' : ''))) + '</td>' +
                     '<td><button class="btn btn-ghost btn-mini" onclick="reqToggle(\'' + r._id + '\')" style="margin-right:6px;">' + (r.status === 'done' ? '⏳ আবার খুলুন' : '✅ Done') + '</button>' +
                     '<button class="btn btn-grad btn-mini" onclick="reqReply(\'' + r._id + '\')" style="margin-right:6px;"><i class="fa-solid fa-comment"></i> রিপ্লাই</button>' +
                     '<button class="btn btn-ghost btn-mini" onclick="reqEdit(\'' + r._id + '\')" style="margin-right:6px;"><i class="fa-solid fa-pen"></i></button>' +
                     '<button class="btn btn-del btn-mini" onclick="reqDelete(\'' + r._id + '\')"><i class="fa-solid fa-trash"></i></button></td></tr>'; }).join(''); }
             async function reqReply(id) { const r = allRequests.find(x => x._id === id); if (!r) return; const msg = prompt('💬 ' + (r.name || 'User') + (r.username || '') + ' কে উত্তর পাঠান (তার বটে যাবে):\n— রিকোয়েস্ট: ' + (r.title || ''), ''); if (msg === null || !msg.trim()) return;
-                try { const res = await fetch('/api/admin/request/reply', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ id: id, text: msg.trim() }) }); const d = await res.json(); if (d.ok) { r.status = 'done'; renderRequests(); showToast('✅ ইউজারের বটে উত্তর গিয়েছে', true); } else showToast('❌ ' + (d.detail || 'এরর'), false); } catch(e) { showToast('❌ এরর', false); } }
+                try { const res = await fetch('/api/admin/request/reply', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ id: id, text: msg.trim() }) }); const d = await res.json(); if (d.ok) { r.replied = true; renderRequests(); showToast('✅ ইউজারের বটে উত্তর গিয়েছে — রিকোয়েস্টে 💬 রিপ্লাইড মার্ক বসেছে', true); } else showToast('❌ ' + (d.detail || 'এরর'), false); } catch(e) { showToast('❌ এরর', false); } }
             async function reqToggle(id) { const r = allRequests.find(x => x._id === id); if (!r) return; const ns = r.status === 'done' ? 'pending' : 'done';
                 try { const res = await fetch('/api/admin/request/update', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ id: id, status: ns }) }); const d = await res.json(); if (d.ok) { r.status = ns; renderRequests(); showToast('✅ আপডেট হয়েছে', true); } } catch(e) {} }
             async function reqEdit(id) { const r = allRequests.find(x => x._id === id); if (!r) return; const nt = prompt('✏️ রিকোয়েস্ট টাইটেল বদলান:', r.title || ''); if (nt === null || !nt.trim()) return;
@@ -5274,6 +5568,59 @@ async def admin_panel_ui(request: Request, auth: bool = Depends(verify_admin)):
             async function reqDeleteAll() { if (!confirm('🗑 সব মুভি রিকোয়েস্ট এক ক্লিকে ডিলিট করবেন? (আনডুন হবে না)')) return;
                 try { const res = await fetch('/api/admin/requests', { method: 'DELETE' }); const d = await res.json();
                     if (d.ok) { allRequests = []; renderRequests(); showToast('🗑️ ' + (d.count || 0) + 'টি রিকোয়েস্ট ডিলিট হয়েছে', true); } else showToast('❌ ডিলিট হয়নি', false); } catch(e) { showToast('❌ এরর', false); } }
+
+            /* ═══ 🔒 অ্যাড চ্যানেল (চ্যানেল-ভেরিফাই গেট) — মালিকের নতুন আলাদা লেআউট ═══
+               ইউজার ফাইল পেতে হলে এই লিস্টের সব চ্যানেলে জয়েন বাধ্যতামূলক (Verify গেট)। আনলিমিটেড চ্যানেল অ্যাড/ডিল। */
+            let allVChannels = [];
+            async function loadVChannels() { try { const res = await fetch('/api/admin/vchannels'); const d = await res.json(); allVChannels = (d.channels || []); renderVChannels(); } catch(e) { showToast('❌ চ্যানেল লোড ব্যর্থ', false); } }
+            function renderVChannels() { const tb = document.getElementById('vchTableBody'); if (!tb) return;
+                if (!allVChannels.length) { tb.innerHTML = '<tr><td colspan="5" class="empty">কোনো ভেরিফাই-চ্যানেল নেই — গেট বন্ধ আছে। "নতুন চ্যানেল অ্যাড করুন" চেপে যোগ করুন।</td></tr>'; return; }
+                tb.innerHTML = allVChannels.map(function(ch, i) {
+                    const errTxt = String(ch.err || '');
+                    const st = ch.ok ? '<span class="badge b-green">✅ চেক অকে — মেম্বারশিপ চেক চালু</span>'
+                        : (errTxt.indexOf('bot_not_member') !== -1 ? '<span class="badge b-red">⚠️ বট এই চ্যানেলের মেম্বার/অ্যাডমিন না — বটকে অ্যাডমিন বানান (ততক্ষণ ইউজার-চেক পাস ধরা হচ্ছে, জয়েন-করা ইউজার আটকাবে না)</span>'
+                        : (errTxt.toLowerCase().indexOf('not found') !== -1 ? '<span class="badge b-blue">🔗 বাইন্ড হয়নি — চ্যানেলে একটা পোস্ট দিন (অটো-বাইন্ড), অথবা চ্যানেলের পোস্ট বটে ফরোয়ার্ড করে তাতে /bindchannel রিপ্লাই দিন</span>'
+                        : '<span class="badge b-red">⚠️ চেক ব্যর্থ: ' + errTxt.slice(0, 80) + '</span>'));
+                    return '<tr>' +
+                        '<td>' + (i + 1) + '</td>' +
+                        '<td style="max-width:280px; word-break:break-all;"><small>' + (ch.url || '') + '</small></td>' +
+                        '<td><small style="color:var(--mut)">' + (ch.chat_id ? ch.chat_id : '—') + '</small></td>' +
+                        '<td>' + st + '</td>' +
+                        '<td><button class="btn btn-del btn-mini" onclick="vChannelDel(\'' + encodeURIComponent(ch.url || '') + '\')">🗑 ডিলিট</button></td></tr>'; }).join(''); }
+            async function vChannelAdd() { const url = prompt('📢 চ্যানেলের লিংক দিন:\n— পাবলিক: https://t.me/channelusername\n— প্রাইভেট: https://t.me/+xxxxxxxx', ''); if (url === null || !url.trim()) return;
+                try { const res = await fetch('/api/admin/vchannels', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ action: 'add', url: url.trim() }) });
+                    const d = await res.json(); if (d.ok) { showToast('✅ ' + (d.msg || 'যোগ হয়েছে'), true); loadVChannels(); } else showToast('❌ ' + (d.msg || 'এরর'), false); } catch(e) { showToast('❌ এরর', false); } }
+            async function vChannelDel(encUrl) { const url = decodeURIComponent(encUrl); if (!confirm('🗑 এই চ্যানেলটি ভেরিফাই-লিস্ট থেকে মুছবেন? (এখন থেকে ইউজারদের ওই চ্যানেলে জয়েন লাগবে না)')) return;
+                try { const res = await fetch('/api/admin/vchannels', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ action: 'del', url: url }) });
+                    const d = await res.json(); if (d.ok) { allVChannels = allVChannels.filter(x => x.url !== url); renderVChannels(); showToast('🗑️ ' + (d.msg || 'মুছে ফেলা হয়েছে'), true); } else showToast('❌ ' + (d.msg || 'এরর'), false); } catch(e) { showToast('❌ এরর', false); } }
+
+            /* ═══ 😴 ইনঅ্যাকটিভ (মালিকের নতুন নির্দেশ): কম-ভিউ মুভির লিস্ট + 🟢 Active = লক-চ্যানেলে রি-পোস্ট ═══
+               • ভিউ < ২০ হলে ইনঅ্যাকটিভ (টাইটেল-ভিত্তিক, কম-ভিউ আগে) • প্রতিদিন সকাল ১০টায় রিপোর্ট মালিককে
+               • Active চাপলে ওই মুভি লক চ্যানেলে আবার পোস্ট হয় (ব্রডকাস্ট নয়) — রি-অ্যাকটিভ কাউন্ট/টাইম ডিবিতে থাকে */
+            let allInactive = [];
+            async function loadInactive() { try { const res = await fetch('/api/admin/inactive'); const d = await res.json();
+                    if (!d.ok) { showToast('❌ ' + (d.msg || 'লোড ব্যর্থ'), false); return; }
+                    allInactive = (d.movies || []);
+                    const thrEl = document.getElementById('inactThr'); if (thrEl) thrEl.textContent = (d.threshold || 20);
+                    renderInactive(); } catch(e) { showToast('❌ ইনঅ্যাকটিভ লোড ব্যর্থ', false); } }
+            function renderInactive() { const tb = document.getElementById('inactTableBody'); if (!tb) return;
+                if (!allInactive.length) { tb.innerHTML = '<tr><td colspan="6" class="empty">🎉 দারুণ! ভিউ ২০-এর কম এমন কোনো মুভি নেই — সব মুভি ভালো চলছে।</td></tr>'; return; }
+                tb.innerHTML = allInactive.map(function(mv, i) {
+                    const rep = mv.reposts ? '<span class="badge b-blue">' + mv.reposts + ' বার</span>' : '—';
+                    return '<tr>' +
+                        '<td>' + (i + 1) + '</td>' +
+                        '<td style="max-width:300px;"><b>' + (mv.title || 'Untitled') + '</b>' + (mv.parts > 1 ? ' <small style="color:var(--mut)">(' + mv.parts + ' পার্ট)</small>' : '') + '</td>' +
+                        '<td><span class="badge b-red">👁 ' + (mv.views || 0) + '</span></td>' +
+                        '<td>📥 ' + (mv.downloads || 0) + '</td>' +
+                        '<td>' + rep + '</td>' +
+                        '<td><button class="btn btn-grad btn-mini" onclick="activateMovie(\'' + mv.id + '\')">🟢 Active করুন</button></td></tr>'; }).join(''); }
+            async function activateMovie(mid) { const mv = allInactive.find(x => x.id === mid); const t = mv ? mv.title : 'মুভি';
+                if (!confirm('🟢 "' + t + '" লক চ্যানেলে আবার পোস্ট করবেন?\n(পোস্টার + Watch Now সহ নতুন আপলোডের মতো — ব্রডকাস্ট যাবে না)')) return;
+                try { const res = await fetch('/api/admin/inactive', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ action: 'activate', movieId: mid, title: t }) });
+                    const d = await res.json(); if (d.ok) { showToast('✅ ' + (d.msg || 'লক চ্যানেলে পোস্ট হয়েছে'), true); loadInactive(); } else showToast('❌ ' + (d.msg || 'পোস্ট ব্যর্থ'), false); } catch(e) { showToast('❌ এরর', false); } }
+            async function sendInactiveReportNow() { if (!confirm('📤 ইনঅ্যাকটিভ-রিপোর্ট এখনই মালিককে পাঠাবেন?')) return;
+                try { const res = await fetch('/api/admin/inactive', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ action: 'report', movieId: '' }) });
+                    const d = await res.json(); showToast((d.ok ? '✅ ' : '❌ ') + (d.msg || ''), d.ok); } catch(e) { showToast('❌ এরর', false); } }
 
             /* ═══ BOOT ═══ */
             fetchStats(); fetchFunnel(); fetchConfig(); fetchMovies(); loadSeriesPerPage(); loadDisplaySettings(); loadPinned(); loadAdminContact();  // 🎬 সিরিজ পেজিনেশন + 🧭 ডিসপ্লে সেটিংস + 📌 পিন লিস্ট + 🎧 অ্যাডমিন কন্টাক্ট বুটে লোড
@@ -7328,6 +7675,7 @@ async def web_ui(request: Request):
             .rq-ago { color: #34D399; }
             .rq-done { display: inline-block; margin-top: 6px; font-size: 10px; font-weight: 800; color: #34D399; background: rgba(52, 211, 153, 0.12); border: 1px solid rgba(52, 211, 153, 0.35); padding: 2px 8px; border-radius: 99px; }
             .rq-pend { display: inline-block; margin-top: 6px; font-size: 10px; font-weight: 800; color: #FBBF24; background: rgba(251, 191, 36, 0.1); border: 1px solid rgba(251, 191, 36, 0.3); padding: 2px 8px; border-radius: 99px; }
+            .rq-admin { display: inline-block; font-size: 10px; font-weight: 800; color: #A78BFA; background: rgba(124, 108, 255, 0.12); border: 1px solid rgba(124, 108, 255, 0.35); padding: 2px 8px; border-radius: 99px; margin-left: 6px; }
             .rq-new-btn { width: 100%; margin-top: 12px; background: linear-gradient(90deg, #8B5CF6, #D946EF); border: none; color: #fff; font-weight: 900; font-size: 13.5px; padding: 13px; border-radius: 12px; cursor: pointer; font-family: 'Inter', sans-serif; }
             .rq-new-btn:active { transform: scale(0.97); }
             .rq-list-link { width: 100%; margin-top: 8px; background: rgba(139, 92, 246, 0.1); border: 1px solid rgba(139, 92, 246, 0.4); color: #C4B5FD; font-weight: 800; font-size: 12.5px; padding: 11px; border-radius: 12px; cursor: pointer; font-family: 'Inter', sans-serif; }
@@ -8268,8 +8616,8 @@ async def web_ui(request: Request):
         <div id="newUserModal" class="modal">
             <div class="modal-content" style="text-align: center; padding-top: 40px;">
                 <i class="fa-solid fa-circle-check" style="font-size:70px; color:#4ade80; margin-bottom:20px;"></i>
-                <h2>🎉 সাকসেসফুল!</h2>
-                <p style="color:#94a3b8; margin-top:10px;">আপনার ফাইল প্রস্তুত! নিচের <b>বটে যান</b> বাটনে ক্লিক করে বট চ্যাট খুলুন, তারপর <b>START</b> চাপুন — ফাইলটি সাথে সাথেই আপনার বট-ইনবক্সে চলে আসবে।</p>
+                <h2 id="newUserModalTitle">🎉 সাকসেসফুল!</h2>
+                <p id="newUserModalText" style="color:#94a3b8; margin-top:10px;">আপনার ফাইল প্রস্তুত! নিচের <b>বটে যান</b> বাটনে ক্লিক করে বট চ্যাট খুলুন, তারপর <b>START</b> চাপুন — ফাইলটি সাথে সাথেই আপনার বট-ইনবক্সে চলে আসবে।</p>
                 <a id="newUserBotLink" href="#" class="join-channel-btn" style="background: linear-gradient(45deg, #ff416c, #ff4b2b);" onclick="event.preventDefault(); openBotDeep(this.href);">🤖 বটে যান</a>
                 <p style="color:#64748b; font-size:12px; margin-top:8px;">⚠️ অবশ্যই START চাপবেন — START চাপলেই ফাইলটা একা একা চলে আসবে, কোনো লেখা আসবে না!</p>
             </div>
@@ -11026,7 +11374,18 @@ async def web_ui(request: Request):
                         // 🆕 বটকে এখনো START করেননি — টেলিগ্রামের নিয়মে বট নিজে থেকে ফাইল পাঠাতে পারে না।
                         // সেন্ডিং-স্ক্রিন সরিয়ে "বটে যান" মোডাল: START চাপলেই ফাইলটা একা একা চলে আসবে (বট কোনো লেখা পাঠাবে না)।
                         hideSending();
+                        document.getElementById('newUserModalTitle').innerText = '🎉 সাকসেসফুল!';
+                        document.getElementById('newUserModalText').innerHTML = 'আপনার ফাইল প্রস্তুত! নিচের <b>বটে যান</b> বাটনে ক্লিক করে বট চ্যাট খুলুন, তারপর <b>START</b> চাপুন — ফাইলটি সাথে সাথেই আপনার বট-ইনবক্সে চলে আসবে।';
                         document.getElementById('newUserBotLink').href = 'https://t.me/' + (data.bot_username || BOT_USERNAME) + '?start=' + data.movie_id;
+                        document.getElementById('newUserModal').style.display = 'flex';
+                    } else if (data.verify_required) {
+                        /* 🔒 চ্যানেল-ভেরিফাই গেট (মালিকের নতুন নির্দেশ): ইউজার আমাদের সব ভেরিফাই-চ্যানেলে
+                           জয়েন করেনি — বট-চ্যাটে "📢 Join our main channel first, then tap Verify ✅"
+                           প্রম্পট গিয়ে থাকবে; সব চ্যানেলে জয়েন করে ✅ Verify চাপলেই এই ফাইল ইনবক্সে চলে আসবে */
+                        hideSending();
+                        document.getElementById('newUserModalTitle').innerText = '🔒 ভেরিফাই লাগবে!';
+                        document.getElementById('newUserModalText').innerHTML = 'আপনি এখনো আমাদের <b>সব চ্যানেলে</b> জয়েন করেননি! <b>বটে যান</b> চাপুন → চ্যানেলগুলোতে জয়েন করুন → বটে <b>✅ Verify</b> চাপুন — তারপরই ফাইল আপনার ইনবক্সে চলে আসবে।';
+                        document.getElementById('newUserBotLink').href = 'https://t.me/' + (data.bot_username || BOT_USERNAME);
                         document.getElementById('newUserModal').style.display = 'flex';
                     } else if (data.gate_required) {
                         /* 🛡️ ভেরিফাইড গেট নেই — অ্যাড-গেট মোডাল; অ্যালার্ট শুধু অ্যাড দেখা শেষ করে ফেল করলে */
@@ -11724,7 +12083,7 @@ async def web_ui(request: Request):
                             '<div class="rq-title"><i class="fa-solid fa-clapperboard"></i>' + escHtml(r.title) + (r.year ? ' <span style="color:#94A3B8; font-size:11px; font-weight:700;">(' + escHtml(r.year) + ')</span>' : '') + '</div>' +
                             '<div class="rq-meta">👤 ' + escHtml(r.name || 'User') + ' • <b>' + (r.req_count || 1) + ' বার</b>' +
                             (timeAgo(r.created_at) ? ' • <span class="rq-ago">' + timeAgo(r.created_at) + '</span>' : '') + '</div>' +
-                            (done ? '<div class="rq-done">✅ আপলোড হয়েছে</div>' : (r.movie_id ? '<div class="rq-pend" style="color:#4ADE80;">🟢 এখন দেখা যাচ্ছে — পোস্টারে ক্লিক করুন</div>' : '<div class="rq-pend">⏳ চাওয়া হয়েছে</div>')) +
+                            (done ? '<div class="rq-done">✅ আপলোড হয়েছে</div>' : (r.movie_id ? '<div class="rq-pend" style="color:#4ADE80;">🟢 এখন দেখা যাচ্ছে — পোস্টারে ক্লিক করুন</div>' : '<div class="rq-pend">⏳ চাওয়া হয়েছে' + (r.replied ? '<span class="rq-admin">👤 এডমিন রিপ্লাই দিয়েছে</span>' : '') + '</div>')) +
                             '</div></div>';
                     }).join('');
                 } catch(e) {
@@ -12924,11 +13283,341 @@ async def admin_links(d: AdminLinkModel, auth: bool = Depends(verify_admin)):
     except Exception as e:
         return {"ok": False, "msg": str(e)}
 
+# ==========================================
+# 🔒 অ্যাডমিন প্যানেল → "অ্যাড চ্যানেল" ট্যাব (চ্যানেল-ভেরিফাই গেট কন্ট্রোল, মালিকের নতুন নির্দেশ):
+# এখানে যত খুশি চ্যানেল অ্যাড/ডিল করা যায় (আনলিমিটেড) — ইউজার ফাইল পেতে হলে এই সবগুলোতে
+# জয়েন বাধ্যতামূলক। প্রতিটা চ্যানেলের স্ট্যাটাসও দেখা যায় (বট ওই চ্যানেলে অ্যাডমিন কি না)।
+# ==========================================
+class VChannelModel(BaseModel):
+    action: str  # 'add' | 'del'
+    url: str
+
+@app.get("/api/admin/vchannels")
+async def admin_vchannels_get(auth: bool = Depends(verify_admin)):
+    # 📋 সেভ করা ভেরিফাই-চ্যানেল-লিস্ট + প্রতিটার লাইভ স্ট্যাটাস (রিজলভ হয় কি না)
+    try:
+        chs = await get_verify_channels()
+        out = []
+        for ch in chs:
+            try:
+                ref, err = await asyncio.wait_for(_resolve_verify_target(ch), timeout=6)
+            except Exception as _te:
+                ref, err = None, f"timeout: {str(_te)[:80]}"
+            # 🎯 বট-সেল্ফ প্রোব (মালিকের "জয়েন করেছি তবু ফাইল দিচ্ছে না" বাগ-ডায়াগনোসিস):
+            # বট নিজে ওই চ্যানেলের মেম্বার/অ্যাডমিন না হলে মেম্বারশিপ-চেক চলতেই পারে না —
+            # তখন রানটাইমে চেক পাস ধরা হয় (ইউজার আটকায় না), প্যানেলে ⚠️ দেখিয়ে মালিককে জানাই
+            bot_member = None
+            if ref:
+                try:
+                    _bm = await asyncio.wait_for(bot.get_chat_member(ref, bot.id), timeout=6)
+                    bot_member = getattr(_bm, "status", "") in ("member", "administrator", "creator")
+                except Exception:
+                    bot_member = False
+            _ok = bool(ref) and (bot_member is not False)
+            _err = err or ("" if _ok else ("bot_not_member — বট এই চ্যানেলের মেম্বার/অ্যাডমিন না" if bot_member is False else "resolve_failed"))
+            out.append({"url": ch.get("url", ""), "added_at": str(ch.get("added_at") or ""),
+                        "chat_id": ch.get("chat_id"), "ok": _ok, "err": _err,
+                        "bound": bool(ch.get("chat_id")), "bot_member": bot_member})
+        return {"ok": True, "channels": out}
+    except Exception as e:
+        return {"ok": False, "channels": [], "msg": str(e)}
+
+@app.post("/api/admin/vchannels")
+async def admin_vchannels_set(d: VChannelModel, auth: bool = Depends(verify_admin)):
+    try:
+        url = (d.url or "").strip()
+        if d.action == "add":
+            if not re.match(r"^https?://(t\.me|telegram\.me)/", url):
+                return {"ok": False, "msg": "ভ্যালিড টেলিগ্রাম চ্যানেল-লিংক দিন — পাবলিক: https://t.me/channelusername বা প্রাইভেট: https://t.me/+xxxxx"}
+            # 🛡️ ডুপ্লিকেট-গার্ড: একই লিংক দুইবার লিস্টে ঢুকবে না
+            _dup = await db.settings.find_one({"id": "verify_channels", "channels.url": url})
+            if _dup:
+                return {"ok": False, "msg": "এই চ্যানেলটি আগে থেকেই লিস্টে আছে"}
+            # প্রাইভেট লিংকের চ্যাট-আইডি সাথে সাথেই রিজলভের চেষ্টা (বট অ্যাডমিন না থাকলেও সেভ হবে — স্ট্যাটাস ⚠️ দেখাবে)
+            _ch = {"url": url}
+            try:
+                ref, _err = await asyncio.wait_for(_resolve_verify_target(_ch), timeout=6)
+                if ref:
+                    await db.settings.update_one({"id": "verify_channels"},
+                        {"$addToSet": {"channels": {"url": url, "chat_id": ref, "added_at": datetime.datetime.utcnow()}}}, upsert=True)
+                    return {"ok": True, "msg": "চ্যানেল যোগ হয়েছে ✅ (বট চ্যানেলটি খুঁজে পেয়েছে)"}
+            except Exception: pass
+            await db.settings.update_one({"id": "verify_channels"},
+                {"$addToSet": {"channels": {"url": url, "added_at": datetime.datetime.utcnow()}}}, upsert=True)
+            return {"ok": True, "msg": "চ্যানেল যোগ হয়েছে ✅ — ⚠️ বটকে ওই চ্যানেলে অ্যাডমিন বানান, নইলে মেম্বারশিপ চেক হবে না"}
+        elif d.action == "del":
+            await db.settings.update_one({"id": "verify_channels"}, {"$pull": {"channels": {"url": url}}})
+            return {"ok": True, "msg": "চ্যানেল মুছে ফেলা হয়েছে"}
+        else: return {"ok": False, "msg": "bad_action"}
+    except Exception as e:
+        return {"ok": False, "msg": str(e)}
+
+class InactiveActionModel(BaseModel):
+    action: str  # 'activate'
+    movieId: str
+    title: str = ""
+
+@app.get("/api/admin/inactive")
+async def admin_inactive_get(auth: bool = Depends(verify_admin)):
+    # 😴 ইনঅ্যাকটিভ লিস্ট: ভিউ < থ্রেশহোল্ড (ডিফল্ট ২০) — টাইটেল-ভিত্তিক, কম-ভিউ আগে
+    try:
+        rows = await get_inactive_movies(100)
+        out = [{"id": r.get("doc_id"), "title": r.get("_id") or "Untitled",
+                "views": int(r.get("views") or 0), "downloads": int(r.get("clicks") or 0),
+                "parts": int(r.get("parts") or 1), "reposts": int(r.get("reposts") or 0),
+                "last_active": str(r.get("last_active") or "")} for r in rows]
+        return {"ok": True, "threshold": INACTIVE_VIEW_THRESHOLD, "movies": out}
+    except Exception as e:
+        return {"ok": False, "movies": [], "msg": str(e)}
+
+@app.post("/api/admin/inactive")
+async def admin_inactive_post(d: InactiveActionModel, auth: bool = Depends(verify_admin)):
+    # 🟢 Active: ওই মুভি সাথে সাথে লক-চ্যানেলে রি-পোস্ট (ব্রডকাস্ট নয় — মালিকের স্পষ্ট নির্দেশ)
+    # 📤 report: দৈনিক-রিপোর্টটা এখনই মালিককে পাঠান (অপেক্ষা না করে টেস্ট করতে)
+    try:
+        if d.action == "report":
+            await send_inactive_report()
+            return {"ok": True, "msg": "রিপোর্ট মালিককে পাঠানো হয়েছে — বট-চ্যাট চেক করুন ✅"}
+        if d.action != "activate":
+            return {"ok": False, "msg": "bad_action"}
+        if not ObjectId.is_valid(str(d.movieId)):
+            return {"ok": False, "msg": "ভুল মুভি-আইডি"}
+        ok_r, msg_r = await reactivate_movie_by_doc(d.movieId)
+        return {"ok": ok_r, "msg": msg_r}
+    except Exception as e:
+        return {"ok": False, "msg": str(e)}
+
 # ✅ Rate Limiter / Queue System added to prevent Telegram Ban
 send_semaphore = asyncio.Semaphore(20)
 
 class SendRequestModel(BaseModel):
     userId: int; movieId: str; initData: str
+
+# ==========================================
+# 🔒 চ্যানেল-ভেরিফাই গেট — হেল্পারগুলো (মালিকের নতুন নির্দেশ):
+# পাবলিক (t.me/username) + প্রাইভেট (t.me/+invite-link) — দুই ধরনের চ্যানেলই চেক হয়।
+# ==========================================
+_verify_member_cache: dict = {}  # (uid, channel_url) → (ok, ts) — মেম্বারশিপ ক্যাশ (ফ্লাড-প্রটেকশন)
+
+async def get_verify_channels():
+    """📋 অ্যাডমিন-প্যানেলের "অ্যাড চ্যানেল" ট্যাবে সেভ করা চ্যানেল-লিস্ট (settings.verify_channels)"""
+    try:
+        doc = await db.settings.find_one({"id": "verify_channels"})
+        return (doc or {}).get("channels") or []
+    except Exception:
+        return []
+
+def _norm_tg_link(u: str) -> str:
+    """🔗 টেলিগ্রাম-লিংক নরমালাইজ (বাইন্ড/ম্যাচের জন্য এক ফর্মে আনা):
+    https://t.me/joinchat/ABC → t.me/+abc; স্কিম/host ভ্যারিয়েন্ট (telegram.me ইত্যাদি) এক হয়।"""
+    u = str(u or "").strip().lower()
+    u = re.sub(r"^https?://", "", u)
+    u = re.sub(r"^(?:www\.)?", "", u)
+    u = u.replace("telegram.me/", "t.me/").replace("telegram.dog/", "t.me/")
+    u = u.replace("t.me/joinchat/", "t.me/+")
+    return u.rstrip("/")
+
+def _is_invite_link_entry(ch_or_url) -> bool:
+    """🔐 প্রাইভেট ইনভাইট-লিংক এন্ট্রি কি না (t.me/+... / joinchat) — এগুলোই শুধু বাইন্ড লাগে"""
+    u = _norm_tg_link(ch_or_url.get("url") if isinstance(ch_or_url, dict) else ch_or_url)
+    return "t.me/+" in u
+
+async def _resolve_verify_target(ch: dict):
+    """🎯 চ্যানেল-এন্ট্রি → চ্যাট-রেফারেন্স (numeric id / @username):
+    • পাবলিক (t.me/<username>) → @username সরাসরি
+    • প্রাইভেট (t.me/+hash / joinchat) → Bot API ইনভাইট-লিংক সরাসরি রিজলভ করতে পারে না
+      (বট ওই চ্যানেলে অ্যাডমিন থাকলেও)। ৩ পথ: ① DB-তে বাইন্ড করা chat_id ② get_chat চেষ্টা
+      (যেখানে সম্ভব) ③ ব্যর্থ হলে 'chat_not_found' → অটো-বাইন্ড (চ্যানেলে পোস্ট দিলেই) বা
+      /bindchannel (চ্যানেলের পোস্ট ফরোয়ার্ড করে রিপ্লাই)
+    রিটার্ন: (ref | None, error | None) — None মানে চেক করা যায়নি"""
+    url = str(ch.get("url") or "").strip()
+    if not url: return None, "empty_url"
+    cid = ch.get("chat_id")
+    if cid: return cid, None
+    _m = re.match(r"^https?://(?:t\.me|telegram\.me)/(@[A-Za-z0-9_]{3,64}|[A-Za-z0-9_]{3,64})/?$", url)
+    if _m: return "@" + _m.group(1).lstrip("@"), None
+    # 🔐 প্রাইভেট ইনভাইট-লিংক — +X আর joinchat/X দুই ফর্মেই চেষ্টা
+    _tries = [url]
+    _alt = url.replace("/joinchat/", "/+")
+    if _alt != url and _alt not in _tries: _tries.append(_alt)
+    _err_txt = "chat_not_found"  # ডিফল্ট: বাইন্ড ছাড়া রিজলভ সম্ভব না (প্যানেলে বাইন্ড-হিন্ট যাবে)
+    for _u in _tries:
+        try:
+            chat = await bot.get_chat(_u)
+            chat_id = getattr(chat, "id", None)
+            if chat_id:
+                try:
+                    await db.settings.update_one({"id": "verify_channels", "channels.url": url},
+                                                 {"$set": {"channels.$.chat_id": chat_id}})
+                except Exception: pass
+                return chat_id, None
+        except Exception as e:
+            _t = str(e)[:120]
+            if "not found" not in _t.lower(): _err_txt = _t  # আসল-না-পাওয়া ছাড়া অন্য এরর হলে সেটাই দেখাই
+    return None, _err_txt
+
+async def bind_verify_channel_to_chat(entry_url: str, chat_id: int):
+    """🔗 ভেরিফাই-চ্যানেল-এন্ট্রিতে চ্যাট-আইডি বাইন্ড — /bindchannel কমান্ড আর অটো-বাইন্ড
+    দুই পথেই ব্যবহার হয়। লিংক দিলে সেই (নরমালাইজ-ম্যাচ) এন্ট্রি; লিংক না দিলে আনরিজলভড
+    প্রাইভেট-এন্ট্রি একটাই হলে সেটাই ধরা হয়। রিটার্ন: (বাইন্ড হলো?, যে এন্ট্রির url বাইন্ড হলো)"""
+    chs = await get_verify_channels()
+    target = None
+    if entry_url:
+        _nu = _norm_tg_link(entry_url)
+        for c in chs:
+            if _norm_tg_link(c.get("url")) == _nu: target = c; break
+    if target is None and not entry_url:
+        _unres = [c for c in chs if _is_invite_link_entry(c) and not c.get("chat_id")]
+        if len(_unres) == 1: target = _unres[0]
+    if target is None: return False, (entry_url or "")
+    try:
+        await db.settings.update_one({"id": "verify_channels", "channels.url": target.get("url")},
+                                     {"$set": {"channels.$.chat_id": int(chat_id)}})
+        return True, target.get("url")
+    except Exception as e:
+        print(f"⚠️ bind_verify_channel error: {e}")
+        return False, (target.get("url") or entry_url or "")
+
+# 📥 অটো-বাইন্ড থ্রটল: একই চ্যাটে বারবার export/get_chat চেষ্টা আটকায় (১০ মিনিট কুলডাউন)
+_autobind_chat_attempts: dict = {}  # chat_id → শেষ চেষ্টার ts
+
+async def _try_autobind_channel_chat(chat) -> int:
+    """📥 কোনো চ্যানেলে পোস্ট এলে অটো-বাইন্ড চেষ্টা (বট ওই চ্যানেলে অ্যাডমিন — তাই পোস্ট পায়):
+    চ্যানেলের প্রাইমারি ইনভাইট-লিংক যদি কোনো আনরিজলভড ভেরিফাই-এন্ট্রির লিংকের সাথে হুবহু মেলে
+    → চ্যাট-আইডি অটো-বাইন্ড। লিংক-ম্যাচ ছাড়া কখনো বাইন্ড হয় না (ভুল-চ্যানেল বাইন্ড অসম্ভব)।
+    রিটার্ন: কয়টা এন্ট্রি বাইন্ড হলো"""
+    try:
+        if not chat or getattr(chat, "type", "") != "channel": return 0
+        chs = await get_verify_channels()
+        _unres = [c for c in chs if _is_invite_link_entry(c) and not c.get("chat_id")]
+        if not _unres: return 0
+        if any((c.get("chat_id") == chat.id) for c in chs): return 0  # এই চ্যাট আগেই অন্য এন্ট্রিতে বাউন্ড
+        _t0 = _autobind_chat_attempts.get(chat.id)
+        if _t0 and (time.time() - _t0) < 600: return 0  # ১০ মিনিটে একবারই চেষ্টা
+        _autobind_chat_attempts[chat.id] = time.time()
+        # প্রাইমারি ইনভাইট-লিংক বের করি (bot অ্যাডমিন + invite-users রাইট থাকলে; না পেলে getChat-এর invite_link)
+        primary = None
+        try: primary = await bot.export_chat_invite_link(chat.id)
+        except Exception: pass
+        if not primary:
+            try:
+                _c2 = await bot.get_chat(chat.id)
+                primary = getattr(_c2, "invite_link", None)
+            except Exception: return 0
+        if not primary: return 0
+        _np = _norm_tg_link(str(primary))
+        n = 0
+        for c in _unres:
+            if _norm_tg_link(c.get("url")) == _np:
+                _ok, _ = await bind_verify_channel_to_chat(c.get("url"), chat.id)
+                if _ok: n += 1
+        return n
+    except Exception as e:
+        print(f"⚠️ verify-channel auto-bind error: {e}")
+        return 0
+
+@dp.channel_post()
+async def verify_autobind_channel_post(post: types.Message):
+    # 🔒 চ্যানেল-ভেরিফাই গেটের অটো-বাইন্ড: প্রাইভেট ভেরিফাই-চ্যানেলে নতুন পোস্ট দিলেই বট
+    # লিংক-ম্যাচে চ্যাট-আইডি নিজে থেকে বাইন্ড করে নেয় — প্যানেলে তখন ✅ দেখাবে
+    _n = await _try_autobind_channel_chat(getattr(post, "chat", None))
+    if _n:
+        print(f"🔒 অটো-বাইন্ড হলো {_n}টা ভেরিফাই-চ্যানেল → chat {getattr(post.chat, 'id', '?')} ({getattr(post.chat, 'title', '')})")
+
+@dp.edited_channel_post()
+async def verify_autobind_edited_channel_post(post: types.Message):
+    _n = await _try_autobind_channel_chat(getattr(post, "chat", None))
+    if _n:
+        print(f"🔒 অটো-বাইন্ড হলো (edited) {_n}টা ভেরিফাই-চ্যানেল → chat {getattr(post.chat, 'id', '?')}")
+
+async def _is_member_of_channel(ch: dict, uid: int, fresh: bool = False):
+    """🔎 একটা চ্যানেলে ইউজারের মেম্বারশিপ চেক।
+    • চ্যানেল-রিজলভ/চেক ব্যর্থ হলে (বট অ্যাডমিন না, লিংক খারাপ) **পাস** ধরা হয় — বট অচল হয়ে
+      যায় না; প্যানেলের "অ্যাড চ্যানেল" ট্যাবে ওই চ্যানেলের স্ট্যাটাস ⚠️ দেখিয়ে মালিক ঠিক করবেন
+    • 'user not found'/'participant invalid' মানে ইউজার জয়েন করেনি → ফেল (গেট আটকাবে)"""
+    key = (uid, str(ch.get("url") or ""))
+    now = time.time()
+    if not fresh:
+        _hit = _verify_member_cache.get(key)
+        if _hit and (now - _hit[1]) < VERIFY_MEMBER_TTL_SEC:
+            return _hit[0]
+    ref, err = await _resolve_verify_target(ch)
+    if err or not ref:
+        print(f"⚠️ verify-channel চেক ব্যর্থ ({ch.get('url')}): {err} → এই চ্যানেল পাস ধরা হলো")
+        return True
+    ok = False
+    try:
+        mb = await bot.get_chat_member(ref, uid)
+        st = getattr(mb, "status", "")
+        ok = st in ("member", "administrator", "creator") or (st == "restricted" and bool(getattr(mb, "is_member", False)))
+    except (TelegramBadRequest, TelegramNotFound) as _ve:
+        # 🎯 মালিকের "চ্যানেলে জয়েন করেছি তবু ফাইল দিচ্ছে না" বাগ-ফিক্স: getChatMember-এর এরর দুই রকম —
+        # ① ইউজার-সাইড ("user not found" / "participant") → ইউজার সত্যিই জয়েন করেনি → ফেল (গেট আটকাবে)
+        # ② বট-সাইড (বট ওই চ্যানেলের মেম্বার/অ্যাডমিন না, chat not found, rate-limit) → বট চেকই করতে
+        #    পারছে না — জয়েন-করা ইউজারকে আটকানো ভুল; তাই পাস ধরা হয় (প্যানেলে ⚠️ দেখিয়ে মালিক ঠিক করবেন)
+        _vm = str(_ve).lower()
+        if ("user not found" in _vm) or ("user_not_participant" in _vm) or ("participant" in _vm):
+            ok = False  # ইউজার এই চ্যানেলে জয়েন করেনি
+        else:
+            print(f"⚠️ verify: বট-সাইড এরর ({ch.get('url')}): {_ve} → জয়েন-চেক পাস ধরা হলো")
+            _verify_member_cache[key] = (True, now)
+            return True
+    except Exception as e:
+        print(f"⚠️ getChatMember error ({ch.get('url')}): {e} → এই চ্যানেল পাস ধরা হলো")
+        ok = True
+    _verify_member_cache[key] = (ok, now)
+    return ok
+
+async def check_user_verified(uid: int, fresh: bool = False):
+    """🔒 সব ভেরিফাই-চ্যানেলে জয়েন আছে কি না। রিটার্ন: (সব জয়েন?, মিসিং-চ্যানেল-লিস্ট)।
+    চ্যানেল সেট করা না থাকলে সবাই পাস (গেট বন্ধ = আগের আচরণ)।"""
+    channels = await get_verify_channels()
+    if not channels: return True, []
+    missing = []
+    for ch in channels:
+        try:
+            if not await _is_member_of_channel(ch, uid, fresh=fresh): missing.append(ch)
+        except Exception:
+            missing.append(ch)
+    return (not missing), missing
+
+async def send_verify_prompt(uid: int, movie_id: str = None, title: str = None):
+    """📢 "Join our main channel first, then tap Verify ✅" প্রম্পট (রেফারেন্স বটের মতো):
+    • প্রতিটা ভেরিফাই-চ্যানেলের জন্য একটা Join বাটন — যেগুলোতে ইউজার আগেই জয়েন আছে
+      সেগুলোর বাটনে ✅ টিক উঠে যাবে
+    • শেষে ✅ Verify বাটন (callback: vrfy_<movie_id>) — জয়েন থাকলে ফাইল ডেলিভারি,
+      না থাকলে "You have not joined yet." অ্যালার্ট
+    রিটার্ন: True=প্রম্পট গেছে, False=গেল না (ইউজার বটে START দেয়নি)"""
+    try:
+        ok, missing = await check_user_verified(uid, fresh=True)
+        if ok: return False  # সব জয়েন — প্রম্পটের দরকার নেই
+        _mset = {str(ch.get("url") or "") for ch in missing}
+        kb = []
+        for i, ch in enumerate(await get_verify_channels()):
+            _joined = str(ch.get("url") or "") not in _mset
+            _lbl = (f"✅ Channel {i + 1} — জয়েন করা আছে" if _joined else f"📢 Join Channel {i + 1}")
+            kb.append([types.InlineKeyboardButton(text=_lbl, url=str(ch.get("url") or ""))])
+        cb = f"vrfy_{movie_id}" if movie_id and ObjectId.is_valid(str(movie_id)) else "vrfy_0"
+        kb.append([types.InlineKeyboardButton(text="✅ Verify", callback_data=cb)])
+        _t = f"🎬 মুভি: <b>{html.escape(str(title or ''))}</b>\n\n" if title else ""
+        text = (_t + "📢 <b>Join our main channel first, then tap Verify.</b>\n\n"
+                "🔒 নিচের <b>সবগুলো চ্যানেলে</b> জয়েন করে নিচের <b>✅ Verify</b> বাটনে ক্লিক করুন — "
+                "তারপরই আপনার ফাইল পাঠানো হবে। (একটা চ্যানেলেও জয়েন না থাকলে ফাইল পাওয়া যাবে না)")
+        await bot.send_message(uid, text, parse_mode="HTML",
+                               reply_markup=types.InlineKeyboardMarkup(inline_keyboard=kb), disable_web_page_preview=True)
+        return True
+    except TelegramForbiddenError:
+        # ইউজার বটকে এখনো START দেয়নি — প্রম্পট যায়নি; মুভি-কনটেক্সট থাকলে পেন্ডিং সেভ
+        # (বটে গিয়ে START চাপলেই ভেরিফাই-প্রম্পট যাবে)
+        if movie_id and ObjectId.is_valid(str(movie_id)):
+            try:
+                await db.pending_files.update_one({"user_id": uid},
+                    {"$set": {"movie_id": str(movie_id), "created_at": datetime.datetime.utcnow()}}, upsert=True)
+            except Exception: pass
+        return False
+    except Exception as e:
+        print(f"⚠️ verify prompt error: {e}")
+        return False
 
 # 📦 কমন ডেলিভারি হেল্পার: ওয়েব অ্যাপের /api/send এবং /start এর পেন্ডিং ডেলিভারি — দুই জায়গায় একই ক্যাপশন/লজিক
 # রিটার্ন: (সফল হলো কিনা, ফেলের কারণ) — 'forbidden' মানে ইউজার বটকে এখনো START করেনি
@@ -13021,6 +13710,15 @@ async def send_file(d: SendRequestModel):
             gate_ok, have, need = await gate_check_and_consume(d.userId, d.movieId, is_vip)
             if not gate_ok:
                 return {"ok": False, "gate_required": True, "have": have, "need": need}
+
+            # 🔒 চ্যানেল-ভেরিফাই গেট (মালিকের নতুন নির্দেশ): ইউজার সব ভেরিফাই-চ্যানেলে জয়েন না থাকলে
+            # ফাইল নয় — বট-চ্যাটে "📢 Join our main channel first, then tap Verify ✅" প্রম্পট যাবে।
+            # ইউজার জয়েন করে ✅ Verify চাপলেই ফাইল ডেলিভারি; জয়েন থাকলে পরবর্তী যত মুভি ইচ্ছামতো নিতে পারবে।
+            # 🛡️ অ্যাডমিনরা গেটের বাইরে (ওয়েলকাম-গেটের মতোই)।
+            _v_ok, _v_miss = (True, []) if d.userId in admin_cache else await check_user_verified(d.userId)
+            if not _v_ok:
+                await send_verify_prompt(d.userId, movie_id=d.movieId, title=m.get("title"))
+                return {"ok": False, "verify_required": True, "bot_username": BOT_USERNAME}
 
             # 🆕 মালিকের ১২শ রাউন্ড: সব-আনলক (VIP, বা ৪-অ্যাড/কয়েনে "সব কোয়ালিটি আনলক") ইউজার
             # যেকোনো **একটা** কোয়ালিটি/এপিসোডে ক্লিক করলেই ওই টাইটেলের **সব ফাইল সিরিয়াল** ডেলিভারি —
@@ -14577,10 +15275,14 @@ async def public_requests_list():
             if not key: continue
             if key not in seen:
                 seen[key] = {"_id": str(r["_id"]), "title": r.get("title", ""), "name": r.get("name", "User"), "status": r.get("status", "pending"), "created_at": r.get("created_at"), "year": r.get("year", "") or "", "req_count": 1,
+                             # 🆕 মালিকের নতুন নির্দেশ: অ্যাডমিন রিপ্লাই দিয়েছে কি না — লিস্টে "✅ এডমিন রিপ্লাই দিয়েছে" ব্যাজের জন্য
+                             "replied": bool(r.get("replied")),
                              # 🖼️ নোটিফায়ার ম্যাচ করা আসল movie_id (আপলোড-অ্যালার্ট দেওয়ার সময় সেভ হয়) — সবচেয়ে নির্ভুল
                              "req_movie_id": str(r.get("movie_id") or "") if ObjectId.is_valid(str(r.get("movie_id") or "")) else ""}
             else:
                 seen[key]["req_count"] += 1
+                # 🆕 এই মুভির পুরনো রিকোয়েস্ট-এন্ট্রিতেও অ্যাডমিন রিপ্লাই থাকলে সেটাও রিপ্লাইড গোনা হবে
+                if r.get("replied"): seen[key]["replied"] = True
                 # গ্রুপে কোনো এন্ট্রিতে আসল movie_id থাকলে সেটাই ধরা হবে (শেষ এন্ট্রির স্ট্যাটাস done হলেও কাজ করে)
                 if not seen[key].get("req_movie_id") and r.get("movie_id") and ObjectId.is_valid(str(r.get("movie_id"))):
                     seen[key]["req_movie_id"] = str(r["movie_id"])
@@ -14922,7 +15624,10 @@ async def admin_request_reply(d: RequestReplyModel, auth: bool = Depends(verify_
         else:
             kb = types.InlineKeyboardMarkup(inline_keyboard=[[types.InlineKeyboardButton(text="🎬 অ্যাপ খুলুন", url=f"https://t.me/{BOT_USERNAME}")]])
         await bot.send_message(r["uid"], f"📬 <b>তোমার রিকোয়েস্টের আপডেট!</b>\n\n🎬 রিকোয়েস্ট: <b>{r.get('title', '')}</b>\n\n💬 <b>অ্যাডমিনের উত্তর:</b>\n{text}", parse_mode="HTML", reply_markup=kb, disable_web_page_preview=True)
-        await db.movie_requests.update_one({"_id": r["_id"]}, {"$set": {"status": "done", "replied": True, "replied_at": datetime.datetime.utcnow()}})
+        # 🆕 মালিকের নতুন নির্দেশ: রিপ্লাই দিলেই রিকোয়েস্টে রিপ্লাইড-মার্ক — পাবলিক রিকোয়েস্ট-লিস্টে
+        # "⏳ চাওয়া হয়েছে"-র জায়গায় "✅ এডমিন রিপ্লাই দিয়েছে" দেখাবে (বাকি ইউজাররাও বুঝবে অ্যাডমিন উত্তর দিয়েছে)।
+        # ⚠️ status এখন আর জোর করে 'done' হয় না — done = সত্যিকারের আপলোড (অটো-ম্যাচার বা মালিক ম্যানুয়ালি দেবে)।
+        await db.movie_requests.update_one({"_id": r["_id"]}, {"$set": {"replied": True, "replied_at": datetime.datetime.utcnow()}})
         return {"ok": True}
     except Exception as e:
         return {"ok": False, "detail": str(e)}
