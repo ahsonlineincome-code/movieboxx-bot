@@ -878,7 +878,9 @@ async def _start_flow(message: types.Message, state: FSMContext):
                 if getattr(message, "message_id", None) and not _is_first_start:
                     await _track_auto_delete(uid, message.message_id, seconds=_card_sec)
                 delivered = True  # কার্ড-ই উত্তর — ওয়েলকাম-টেক্সট যাবে না (সাইলেন্ট স্টার্ট)
-                await db.movies.update_one({"_id": ObjectId(movie_id)}, {"$inc": {"clicks": 1}})
+                # 🛠 ৩৬শ রাউন্ড: কার্ড-পাঠানো আর "ডাউনলোড" গোনা হবে না — ডাউনলোড = আসল ফাইল-ডেলিভারি।
+                #    (আগে এখানে clicks+1 হতো → /start-এ কার্ড গেলেই ডাউনলোড-কাউন্ট বাড়ত — এটাই
+                #    "ভিউ ০ অথচ ডাউনলোড ৮৯"-র আসল কারণ। ইউজার Watch Now চাপলে মিনি-অ্যাপে ভিউ জমবে।)
             except Exception as _ce:
                 print(f"⚠️ log-channel card error ({mdoc.get('title')}): {_ce}")
 
@@ -2206,7 +2208,7 @@ async def fallback_more_quality(m: types.Message):
 #   ফাইলের ক্যাপশন/ফাইলনাম থেকে কোয়ালিটি (480p/720p/1080p/2K/4K) আর এপিসোড-নম্বর
 #   অটোমেটিক বের করে — আর হাতে লিখতে হয় না।
 # ==========================================
-_QUALITY_RE = re.compile(r'\b(2160|1440|1080|720|480|360|240)\s*p\b', re.I)
+_QUALITY_RE = re.compile(r'\b(\d{3,4})\s*p\b', re.I)  # 🛠 ৩৫শ রাউন্ড: জেনেরিক — যেকোনো ৩-৪ ডিজিট+p (780p/576p/900p-ও ধরে; আগে ফিক্সড-লিস্টে 780p মিস হতো)
 _EP_RE = re.compile(r'(?:\bEP|\bAP|\bEpisode|এপি)\s*[._\-#]?\s*0*(\d{1,4})', re.I)
 
 def _upload_texts(m: types.Message) -> str:
@@ -2464,17 +2466,17 @@ async def receive_movie_file(m: types.Message, state: FSMContext):
                 else f"🎯 <b>অটো-ডিটেক্টেড কোয়ালিটি:</b> <b>{q_auto}</b>")
     files = [{"file_id": fid, "file_type": ftype, "quality": detected}]
     await state.update_data(file_id=fid, file_type=ftype, categories=[], files=files, ntype=None)
-    if detected:
-        # 🆕 নতুন ফ্লো: কোয়ালিটি/এপিসোড অটো-ডিটেক্ট হয়েছে → জিজ্ঞেস "মুভি নাকি ওয়েব সিরিজ?"
-        await state.set_state(AdminStates.waiting_for_ntype)
-        await m.answer(
-            f"✅ ফাইল পাওয়া গেছে!\n{det_line} (ফাইলের নাম/ক্যাপশন থেকে)\n\n"
-            "❓ এগুলো কি <b>মুভি</b> নাকি <b>ওয়েব সিরিজ</b>?",
-            reply_markup=_ntype_kb(), parse_mode="HTML")
-    else:
-        # 🛟 ফলব্যাক: ফাইলের নামে কোয়ালিটি পাওয়া না গেলে আগের ম্যানুয়াল-ফ্লো (পোস্টার → নাম → কোয়ালিটি লিখুন)
-        await state.set_state(AdminStates.waiting_for_photo)
-        await m.answer("✅ ফাইল পেয়েছি! (⚠️ ফাইলের নামে/ক্যাপশনে কোয়ালিটি পাইনি — পরে ম্যানুয়াল লিখতে হবে)\n\nএবার মুভির <b>পোস্টার/ছবি</b> পাঠান (পোস্টার ছাড়া আপলোড করতে চাইলে <b>/skip</b> লিখুন)।", parse_mode="HTML")
+    # 🛠 ৩৫শ রাউন্ড (মালিকের স্ক্রিনশট-রিপোর্ট ফিক্স): অটো-ডিটেক্ট ফেল হলেও "মুভি নাকি ওয়েব সিরিজ?"
+    #    প্রশ্ন সবসময় আগে আসবে — সরাসরি পোস্টার-ধাপে গিয়ে পুরনো ম্যানুয়াল-ফ্লো আর চালু হবে না।
+    #    কোয়ালিটি/এপিসোড অটো পাওয়া না গেলে নাম দেওয়ার পর ম্যানুয়ালে লিখে নেওয়া হয়
+    #    (waiting_for_more_quality → তারপর একই কালেক্ট-লুপ "আরো ফাইল শেয়ার করুন নাহলে পরবর্তী")।
+    await state.set_state(AdminStates.waiting_for_ntype)
+    det_msg = (f"{det_line} (ফাইলের নাম/ক্যাপশন থেকে)\n\n" if detected
+               else "⚠️ ফাইলের নামে/ক্যাপশনে কোয়ালিটি বা এপিসোড পাইনি — নাম দেওয়ার পর ম্যানুয়াল লিখতে হবে।\n\n")
+    await m.answer(
+        f"✅ ফাইল পাওয়া গেছে!\n{det_msg}"
+        "❓ এগুলো কি <b>মুভি</b> নাকি <b>ওয়েব সিরিজ</b>?",
+        reply_markup=_ntype_kb(), parse_mode="HTML")
 
 # 🆕 একসাথে অ্যালবাম/একাধিক ফাইল ছেড়ে দিলে প্রথম ফাইলটাই ফ্লো শুরু করে; বাকিগুলো (ntype-ধাপে
 # আসলে) বাফার হয়ে যায় — ntype বেছে নেওয়ার পর সবগুলো একসাথে কালেক্ট হয়ে থাকবে (কিছু হারাবে না)।
@@ -2488,7 +2490,14 @@ async def buffer_files_at_ntype(m: types.Message, state: FSMContext):
         ep_auto = _detect_ep_from(m)
         label = f"EP {ep_auto}" if ep_auto else _detect_quality_from(m)
         if not label:
-            await m.answer("⚠️ ফাইলের নামে/ক্যাপশনে কোয়ালিটি বা এপিসোড নম্বর পাইনি — আগে <b>মুভি/ওয়েব সিরিজ</b> বেছে নিন, পরে এই ফাইলটা আবার দিলে ম্যানুয়ালি লেখার সুযোগ পাবেন।", parse_mode="HTML")
+            # 🛠 ৩৫শ রাউন্ড: লেবেল অটো না পেলেও ফাইল আর বাদ যাবে না — বাফারে থাকবে (quality=None);
+            #    None-কোয়ালিটি সর্টে সবার শেষে বসে, তাই নাম দেওয়ার পর ম্যানুয়াল-ধাপে লিখলেই ঠিক জায়গায় বসে।
+            files.append({"file_id": fid, "file_type": ftype, "quality": None})
+            await state.update_data(files=files)
+            await m.answer(
+                f"✅ ফাইল বাফার হলো — এখন বাফারে মোট <b>{len(files)}টি</b> (⚠️ কোয়ালিটি/এপিসোড নাম দেওয়ার পর লিখতে হবে)।\n"
+                "👉 আগে উপরের মেসেজ থেকে <b>মুভি / ওয়েব সিরিজ</b> বেছে নিন, বাকি ফাইল থাকলে এখনই একসাথে পাঠাতে পারেন।",
+                parse_mode="HTML")
             return
         if _is_dup_file(files, None, label):
             await m.answer(_dup_warning_text("series" if _ep_num_of(label) else "movie", label), parse_mode="HTML")
@@ -2590,10 +2599,14 @@ async def receive_movie_title(m: types.Message, state: FSMContext):
             "✅ সব এপিসোড শেষ হলে নিচের <b>পরবর্তীতে যান</b> বাটনে চাপুন (আর চাইলে '🎞 কম্বাইন্ড ফাইল যোগ করুন' — পুরো সিজন একটা ভিডিওতে থাকলে সেটাও এখানেই যোগ করা যাবে)।",
             reply_markup=_collect_kb("series"), parse_mode="HTML")
         return
-    # 📺 ওয়েব-সিরিজ-মোড / ফলব্যাক: আগের সিস্টেম — ম্যানুয়াল কোয়ালিটি/এপিসোড-ধাপ
+    # 📺 ওয়েব-সিরিজ-মোড ফলব্যাক: 🛠 ৩৫শ রাউন্ড — পুরনো waiting_for_quality ধাপ বাদ;
+    #    মুভি-মোডের মতোই ম্যানুয়াল-ধাপ (waiting_for_more_quality) → তারপর একই কালেক্ট-লুপ।
     await state.update_data(title=m.text.strip())
-    await state.set_state(AdminStates.waiting_for_quality)
-    await m.answer("✅ এবার <b>এপিসোড বা কোয়ালিটি</b> লিখুন।", parse_mode="HTML")
+    await state.set_state(AdminStates.waiting_for_more_quality)
+    await m.answer(
+        f"✅ <b>{m.text.strip()}</b> সেভ হয়েছে!\n\n"
+        "⚠️ প্রথম ফাইলের নামে/ক্যাপশনে এপিসোড/কোয়ালিটি পাইনি — এই ফাইলের <b>এপিসোড নম্বর</b> টেক্সট লিখুন (যেমন: EP 1)।",
+        parse_mode="HTML")
 
 @dp.message(AdminStates.waiting_for_title)
 async def fallback_title(m: types.Message):
@@ -3619,7 +3632,8 @@ async def reqview_open_cb(c: types.CallbackQuery):
                 _card_sent = await bot.send_message(uid, card_text, parse_mode="HTML", reply_markup=card_markup, disable_web_page_preview=True)
             if getattr(_card_sent, "message_id", None):
                 card_msg_id = _card_sent.message_id
-            await db.movies.update_one({"_id": ObjectId(movie_id)}, {"$inc": {"clicks": 1}})
+            # 🛠 ৩৬শ রাউন্ড: নোটিফিকেশন-কার্ড পাঠানো আর "ডাউনলোড" নয় (আগের clicks+1 বাদ) —
+            #    ইউজার পোস্টার খুললেই ভিউ জমবে, ফাইল ডেলিভারি হলে তবেই ডাউনলোড জমবে।
     except Exception as _ce:
         print(f"⚠️ reqview card error: {_ce}")
     # 🧹 নোটিফিকেশন + মুভি-কার্ড — দুটোই del_sec সেকেন্ড পরে অটো-ডিলিট (মালিকের নতুন নির্দেশ)
@@ -10470,6 +10484,10 @@ async def web_ui(request: Request):
 
             function handleFileClick(fileId, isFree, isAdult) {
                 activeFileId = fileId; activeIsAdult = isAdult;
+                // 👁 ৩৬শ রাউন্ড (মালিকের হুকুম): কোয়ালিটি-ফাইলে ক্লিক = ১ ভিউ — ফাইল না-পেলেও
+                //    (অ্যাড দেখা ছেড়ে ব্যাক গেলেও) ভিউ কাউন্ট থাকবে; ডাউনলোড গোনা হবে শুধু ফাইল
+                //    হাতে পেলে (/api/send সফল ডেলিভারিতে)। ফলে ভিউ ≥ ডাউনলোড সবসময়।
+                try { fetch('/api/web/view', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({movie_id: fileId, initData: INIT_DATA})}).catch(function(){}); } catch(e) {}
                 // 🔓 মালিকের ১০ম রাউন্ড: VIP বা আনলকড হলে সরাসরি ডেলিভারি (সার্ভারও unlocked_movies দেখে গেট-ফ্রি);
                 // 🆕 ১৭শ রাউন্ড (মালিকের হুকুম): লকড কোয়ালিতিতে ক্লিক → **আনলক-মেনু** (old-রিপো সেম-টু-সেম):
                 //    📺 বিজ্ঞাপন দেখে আনলক (Monetag) / 🔗 বিজ্ঞাপন দেখে আনলক (১০ সেকেন্ড) /
@@ -14190,18 +14208,18 @@ async def web_view(d: MovieActionModel):
         if not movie: return {"ok": False, "counted": False}
         now = datetime.datetime.utcnow()
         day = now.strftime("%Y-%m-%d")
-        counted = False
+        # 🛠 ৩৬শ রাউন্ড (মালিকের হুকুম): পোস্টারে প্রতি ক্লিকেই ১ ভিউ — ১ ইউজার×১ দিনের ডিডুপ
+        #    আর নেই। movie_views লগ থাকছে শুধু প্যানেলের "আজকের ইউনিক ভিউ"-স্ট্যাটের জন্য।
+        counted = True
         try:
-            res = await db.movie_views.update_one(
+            await db.movie_views.update_one(
                 {"uid": wuid, "movie_id": d.movie_id, "day": day},
                 {"$setOnInsert": {"uid": wuid, "movie_id": d.movie_id, "day": day, "created_at": now}},
                 upsert=True)
-            counted = res.upserted_id is not None  # নতুন ইনসার্ট হলেই কেবল ১ ভিউ বসবে
         except Exception:
-            counted = False  # আজকের ভিউ আগেই নেওয়া হয়েছে (ডুপ্লিকেট/রেস) → কাউন্ট হবে না
-        if counted:
-            try: await db.movies.update_one({"_id": ObjectId(d.movie_id)}, {"$inc": {"views": 1}})
-            except Exception: pass
+            pass
+        try: await db.movies.update_one({"_id": ObjectId(d.movie_id)}, {"$inc": {"views": 1}})
+        except Exception: pass
         # 🕒 দেখার হিস্ট্রি (নতুন ফিচার): পোস্ট খুললেই ইউজারের হিস্ট্রিতে উঠবে — মিনি-অ্যাপের History ট্যাব/হোম-স্ট্রিপ এটা থেকেই আসে
         try:
             await db.view_history.update_one(
