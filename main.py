@@ -81,6 +81,17 @@ VERIFY_NOT_JOINED_TXT = "You have not joined yet."  # ✅ Verify-এ জয়�
 INACTIVE_VIEW_THRESHOLD = int(os.getenv("INACTIVE_VIEW_THRESHOLD", "20"))  # ভিউ < ২০ = ইনঅ্যাকটিভ
 INACTIVE_REPORT_HOUR = int(os.getenv("INACTIVE_REPORT_HOUR", "10"))        # দৈনিক রিপোর্ট — সকাল ১০টা (সার্ভার-টাইম)
 INACTIVE_REPORT_LIMIT = 30                                                  # রিপোর্টে সর্বোচ্চ কয়টা মুভি
+# 🛠 ৪৪শ রাউন্ড (মালিকের হুকুম — "বট/মিনি-অ্যাপে ইনঅ্যাকটিভ মুভির রেজাল্ট আর দেখাবে না"):
+# ইউজার-সামনের সার্চ/লিস্ট থেকে কম-ভিউ মুভি বাদ যাবে — কিন্তু নতুন আপলোডকে গ্রেস-পিরিয়ড
+# (ডিফল্ট ১৪ দিন) দেওয়া হয়: ব্রডকাস্টের পর ভিউ জমার সময় পায়, তারপরও ভিউ কম থাকলে
+# (মানে মুভি মরা) তখনই ইউজারের সামনে আসা বন্ধ। অ্যাডমিন-প্যানেল/😴 ইনঅ্যাকটিভ-ট্যাবে সব দেখা যাবে।
+INACTIVE_GRACE_DAYS = int(os.getenv("INACTIVE_GRACE_DAYS", "14"))
+
+def _inactive_keep_match():
+    """😲 ইউজার-সামনে রাখার শর্ত: ভিউ ≥ থ্রেশহোল্ড **অথবা** গ্রেস-পিরিয়ডের ভিতরে নতুন আপলোড।
+    aggregate-এর $group-পরবর্তী $match-এ বসে (views = টাইটেলের মোট ভিউ, created_at = সর্বশেষ আপলোড)।"""
+    _cut = datetime.datetime.utcnow() - datetime.timedelta(days=INACTIVE_GRACE_DAYS)
+    return {"$nor": [{"views": {"$lt": INACTIVE_VIEW_THRESHOLD}, "created_at": {"$lt": _cut}}]}
 
 # ==========================================
 # 💰 ডিফল্ট অ্যাড কনফিগ (Adsterra + Monetag)
@@ -1277,11 +1288,12 @@ async def unban_user(m: types.Message):
 # পোস্টারসহ সুন্দর রেজাল্ট + Watch on Home বাটন। না পেলে সুন্দর গাইড মেসেজ +
 # রিকোয়েস্ট অ্যাডমিনের কাছে চলে যাবে — অ্যাডমিন ✍️ রিপ্লাই চাপলে সরাসরি ইউজারকে উত্তর যাবে।
 # ==========================================
-async def search_movies_smart(q: str, limit: int = 6, enforce_digits: bool = True):
+async def search_movies_smart(q: str, limit: int = 6, enforce_digits: bool = True, include_inactive: bool = False):
     """🔍 স্মার্ট মুভি সার্চ — নামের যেকোনো অংশ দিয়ে খোঁজা যায়।
     ধাপ ১: সব শব্দ টাইটেলে মিলতে হবে (AND — 'রঘু ডাকাত' দিলে 'রঘু ডাকাত' পাবে);
     ধাপ ২: না পেলে যেকোনো একটা শব্দ মিললেই (OR — ভুল/আংশিক নামে কাছাকাছি সাজেশন)।
-    এক্স্যাক্ট ম্যাচ সবার আগে, তারপর বেশি ভিউ পাওয়া মুভি আগে।"""
+    এক্স্যাক্ট ম্যাচ সবার আগে, তারপর বেশি ভিউ পাওয়া মুভি আগে।
+    😴 ৪৪শ রাউন্ড: include_inactive=True হলে ইনঅ্যাকটিভ-ফিল্টার বাদ (শুধু অ্যাডমিন-সার্চ)।"""
     q = (q or "").strip()
     if not q or len(q) > 60: return []
     # 🔢 কোয়ারির সব সংখ্যা ('KGF2'→2, 'Kgf 2'→2, '2026'→2026) — শেষে ফলাফল-ফিল্টারে ব্যবহৃত হয়
@@ -1297,9 +1309,12 @@ async def search_movies_smart(q: str, limit: int = 6, enforce_digits: bool = Tru
         pipeline = [
             {"$match": stage},
             {"$group": {"_id": "$title", "doc_id": {"$first": {"$toString": "$_id"}}, "photo_id": {"$first": "$photo_id"}, "quality": {"$first": "$quality"}, "year": {"$first": "$year"}, "clicks": {"$sum": "$clicks"}, "views": {"$sum": "$views"}, "created_at": {"$max": "$created_at"}, "parts": {"$sum": 1}, "qualities": {"$addToSet": {"$ifNull": ["$quality", "HD"]}}}},
-            {"$sort": {"created_at": -1}},
-            {"$limit": 40},
         ]
+        # 😴 ৪৪শ রাউন্ড: ইনঅ্যাকটিভ (কম-ভিউ + গ্রেস-পিরিয়ড পেরোনো) মুভি ইউজার-সার্চে আসবে না —
+        # অ্যাডমিন-সার্চ (include_inactive=True) সবই দেখবে (😴 প্যানেল-ট্যাবের মতো)
+        if not include_inactive:
+            pipeline.append({"$match": _inactive_keep_match()})
+        pipeline += [{"$sort": {"created_at": -1}}, {"$limit": 40}]
         try: return await db.movies.aggregate(pipeline).to_list(40)
         except Exception: return []
     results = await run_pipeline({"$and": [{"title": {"$regex": _title_regex(w), "$options": "i"}} for w in words]})
@@ -2392,7 +2407,8 @@ async def detect_log_channel_forward(m: types.Message):
 async def admin_search_movies(m: types.Message):
     q = (m.text or "").strip()
     if not q: return
-    results = await search_movies_smart(q)
+    # 😴 ৪৪শ রাউন্ড: অ্যাডমিন-সার্চে ইনঅ্যাকটিভ মুভিও আসবে (প্যানেলের 😴 ট্যাবের মতো) — ইউজার-সার্চে নয়
+    results = await search_movies_smart(q, include_inactive=True)
     if results:
         # 🔍 অ্যাডমিন সার্চেও একই রেন্ডারার — লেটেস্ট-ফার্স্ট + NEXT/সিমিলার বাটন
         # 🏷️ অ্যাডমিন-সার্চেও সার্চদাতার নাম দেখাবে (দারুণ পছন্দ ... — রিকোয়েস্ট-বটের মতোই)
@@ -5614,7 +5630,7 @@ async def admin_panel_ui(request: Request, auth: bool = Depends(verify_admin)):
                 if (_de) {
                     if (!_diagKeys.length) { _de.style.display = 'none'; }
                     else {
-                        const _lbl = { ad_ok: '✅ অ্যাড চলেছে', sdk_missing: '⚠️ SDK ফাংশন তৈরি হয়নি (জোন দিলে স্ট্যান্ডার্ড-ডোমেইন স্ক্রিপ্ট লোড ব্যর্থ)', sdk_script_error: '⚠️ SDK স্ক্রিপ্ট নেটওয়ার্ক-এরর', ad_not_seen: '⏳ show_ কল হয়েছে, অ্যাড-ইনভেন্টরি আসেনি', no_entries: '🚫 মনিটেক-পুল খালি', tads_ok: '✅ TADS অ্যাড চলেছে (ইমপ্রেশন গোনা হয়েছে)', tads_no_placement: '🎯 TADS Widget ID বসানো হয়নি — প্যানেলে Placement ID দিন', tads_no_placement_adult: '🎯 ১৮+ TADS Widget ID বসানো হয়নি — অ্যাডাল্ট কার্ডে Adult Placement ID দিন', tads_sdk_missing: '⚠️ TADS স্ক্রিপ্ট (tads global) লোড হয়নি', tads_not_found: '⏳ TADS-এ এখন অ্যাড নেই (onAdsNotFound)', tads_err: '⚠️ TADS অ্যাড-init এরর', adsgram_ok: '✅ Adsgram অ্যাড চলেছে (পুরো দেখা শেষ)', adsgram_skip: '⏳ Adsgram অ্যাড দেখা দিয়েছিল — ইউজার মাঝপথে বন্ধ করেছে', adsgram_err: '⚠️ Adsgram অ্যাড আসেনি/এরর (ইনভেন্টরি নেই হতে পারে)', adsgram_sdk_missing: '⚠️ Adsgram SDK লোড হয়নি (নেটওয়ার্ক-এরর)', adsgram_init_err: '⚠️ Adsgram init ব্যর্থ (Block ID চেক করুন)' };
+                        const _lbl = { ad_ok: '✅ অ্যাড চলেছে', sdk_missing: '⚠️ SDK ফাংশন তৈরি হয়নি (জোন দিলে স্ট্যান্ডার্ড-ডোমেইন স্ক্রিপ্ট লোড ব্যর্থ)', sdk_script_error: '⚠️ SDK স্ক্রিপ্ট নেটওয়ার্ক-এরর', ad_not_seen: '⏳ show_ কল হয়েছে, অ্যাড-ইনভেন্টরি আসেনি', no_entries: '🚫 মনিটেক-পুল খালি', tads_ok: '✅ TADS অ্যাড চলেছে (ইমপ্রেশন গোনা হয়েছে)', tads_no_placement: '🎯 TADS Widget ID বসানো হয়নি — প্যানেলে Placement ID দিন', tads_no_placement_adult: '🎯 ১৮+ TADS Widget ID বসানো হয়নি — অ্যাডাল্ট কার্ডে Adult Placement ID দিন', tads_sdk_missing: '⚠️ TADS স্ক্রিপ্ট (tads global) লোড হয়নি', tads_not_found: '⏳ TADS-এ এখন অ্যাড নেই (onAdsNotFound)', tads_err: '⚠️ TADS অ্যাড-init এরর', adsgram_ok: '✅ Adsgram অ্যাড চলেছে (পুরো দেখা শেষ)', adsgram_skip: '⏳ Adsgram অ্যাড দেখা দিয়েছিল — ইউজার মাঝপথে বন্ধ করেছে', adsgram_err: '⚠️ Adsgram অ্যাড আসেনি/এরর (ইনভেন্টরি নেই হতে পারে)', adsgram_sdk_missing: '⚠️ Adsgram SDK লোড হয়নি (নেটওয়ার্ক-এরর)', adsgram_init_err: '⚠️ Adsgram init ব্যর্থ (Block ID চেক করুন)', tads_bad_signature: '❗ TADS সিগনেচার-মিসম্যাচ — TADS ক্যাবিনেটে রেজিস্টার্ড মিনি-অ্যাপ লিঙ্ক আর এই বটের মিনি-অ্যাপ লিঙ্ক এক নয় — ক্যাবিনেটে এই বটের লিঙ্কটা বসান', tads_no_initdata: '❗ TADS initData পায়নি — অ্যাড টেলিগ্রামের ভিতরে (মিনি-অ্যাপে) খোলা হয়নি', tads_no_fill: '⏳ TADS: এই ইউজারের জন্য এখন কোনো অ্যাডভার্টাইজার বিড নেই (no_fill) — ট্রাফিক/ভূগোল ভিত্তিক', tads_rate_limit: '⚠️ TADS: ইউজার অল্প সময়ে বেশি অ্যাড-রিকোয়েস্ট করেছে (রিপিট টেস্ট করলে আসে)', tads_fraud: '🚫 TADS অ্যান্টিফ্রড এই টেলিগ্রাম-অ্যাকাউন্টকে ফ্ল্যাগ করেছে', tads_ip_blocked: '🚫 TADS: রিকোয়েস্ট ব্লকড-নেটওয়ার্ক (VPN/ডেটাসেন্টার IP) থেকে এসেছে', tads_no_userdata: '⚠️ TADS ইউজার-ডেটা পায়নি — অ্যাপ টেলিগ্রামের বাইরে (ব্রাউজারে) খোলা', tads_too_many: '⚠️ TADS: ৩০ মিনিটে বেশি ফুলস্ক্রিন-অ্যাড দেখা হয়েছে (সীমা: ১০) — একটু পরে আবার চলবে', adsgram_wrong_referer: '❗ Adsgram Wrong referer — Block ID টা অন্য মিনি-অ্যাপ URL-এ রেজিস্টার্ড — partner.adsgram.ai থেকে ঠিক এই বটের মিনি-অ্যাপ URL দিয়ে ব্লক বানান/চেক করুন', adsgram_no_fill: '⏳ Adsgram: এখন দেখানোর মতো অ্যাড নেই (no ads to display) — ইনভেন্টরি/ভূগোল ভিত্তিক', adsgram_no_tg_env: '❗ Adsgram টেলিগ্রাম-পরিবেশ পায়নি — অ্যাড মিনি-অ্যাপের ভিতরে খোলা হয়নি', adsgram_session: '⚠️ Adsgram সেশন-সমস্যা (অনেকক্ষণ খোলা অ্যাপ) — রিলোডেই ঠিক হয়', adsgram_cooldown: '⏳ Adsgram ৫-মিনিট কুলডাউনে (আগের ফেলের পর) — এখন অন্য নেটওয়ার্ক চলছে' };
                         _de.style.display = 'block';
                         _de.innerHTML = '<b>🩺 অ্যাড-ডায়াগনস্টিক (গত ২৪ ঘণ্টা):</b><br>' + _diagKeys.map(function(k) {
                             return (_lbl[k] || k) + ' × ' + bnNum(_diag[k]); }).join('<br>') +
@@ -7307,6 +7323,54 @@ async def web_ui(request: Request):
         <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
         <title>Movie Box</title>
         <script src="https://telegram.org/js/telegram-web-app.js"></script>
+        <!-- ═══ 🩺 ৪৪শ রাউন্ড: TADS/Adsgram আসল-কারণ ক্যাপচার (widget.js লোডের আগেই বসে) ═══
+             TADS SDK নিজেই console.warn-এ বলে কেন টেস্ট-অ্যাড/অ্যাড-নেই দেখাচ্ছে (init_data_bad_signature /
+             no_fill / ip_blocked / fraud_user / request_limit / init_data_missing) — ওই লাইনগুলো এখানে
+             ধরে ছোট কোডে স্ট্যাশ করা হয়; runTadsNativeAd ফেল করলে _mtDiag দিয়ে প্যানেলে যায় —
+             মালিক তাহলে হুবহু দেখবেন TADS ক্যাবিনেটে কী ঠিক করতে হবে (যেমন মিনি-অ্যাপ লিঙ্ক মিলানো)। -->
+        <script>
+        (function() {
+            try {
+                window.__tadsReasons = {};
+                var _map = [
+                    ['init_data_bad_signature', 'tads_bad_signature'],
+                    ['init_data_missing', 'tads_no_initdata'],
+                    ['no_fill', 'tads_no_fill'],
+                    ['request_limit', 'tads_rate_limit'],
+                    ['fraud_user', 'tads_fraud'],
+                    ['ip_blocked', 'tads_ip_blocked'],
+                    ['User data error', 'tads_no_userdata'],
+                    ['Too many fullscreen ads', 'tads_too_many'],
+                    ['Too many ads views', 'tads_too_many'],
+                    ['tads.ads.init: placement is required', 'tads_no_placement']
+                ];
+                var hook = function(orig) {
+                    return function() {
+                        try {
+                            var s = Array.prototype.join.call(arguments, ' ');
+                            for (var i = 0; i < _map.length; i++) {
+                                if (s.indexOf(_map[i][0]) !== -1) {
+                                    window.__tadsReasons[_map[i][1]] = (window.__tadsReasons[_map[i][1]] || 0) + 1;
+                                    break;
+                                }
+                            }
+                        } catch(e) {}
+                        try { return orig.apply(console, arguments); } catch(e2) {}
+                    };
+                };
+                console.warn = hook(console.warn.bind ? console.warn.bind(console) : console.warn);
+                console.error = hook(console.error.bind ? console.error.bind(console) : console.error);
+                window.__mbTadsDrain = function() {
+                    try {
+                        var out = [];
+                        for (var k in (window.__tadsReasons || {})) out.push(k);
+                        window.__tadsReasons = {};
+                        return out;
+                    } catch(e) { return []; }
+                };
+            } catch(e) {}
+        })();
+        </script>
         <!-- ═══ 🆕 টেলিগ্রাম-মিনি অ্যাড-স্ক্রিপ্ট টপ-লেভেল লোড (TADS-নিয়ম: Telegram-script-এর ঠিক পরে) ═══
              প্রতিবার অ্যাপ Telegram-এর ভিতরে খুললেই এখান থেকে TADS "signed open" যায় → ভেরিফিকেশনের ৫০ ওপেন জমে;
              Monetag SDK-ও পেজ-লোডেই রেডি → show_<zone>() সাথে সাথে কল করা যায় (বাইরের ব্রাউজার-ট্যাবে TADS কিছুই পাঠায় না) -->
@@ -10695,6 +10759,15 @@ async def web_ui(request: Request):
                             const fin = function(ok) { if (done) return; done = true;
                                 miniAdSt.active = false;
                                 try { if (modal) modal.style.display = 'none'; if (stage) stage.innerHTML = ''; } catch(eH) {}
+                                /* 🩺 ৪৪শ রাউন্ড: ফেল হলে TADS SDK-এর নিজের বলা কারণগুলো (console হুকে
+                                   স্ট্যাশ করা) প্যানেল-ডায়াগে পাঠায় — মালিক হুবহু জানবেন কী ঠিক করতে হবে */
+                                if (!ok) {
+                                    try {
+                                        (window.__mbTadsDrain ? window.__mbTadsDrain() : []).forEach(function(rc) {
+                                            try { _mtDiag(String(rc || '').slice(0, 40)); } catch(eD) {}
+                                        });
+                                    } catch(eDr) {}
+                                }
                                 resolve(!!ok); };
                             try {
                                 const ctrl = await window.tads.ads.init({
@@ -10703,8 +10776,22 @@ async def web_ui(request: Request):
                                     onShowReward: function() { try { _mtDiag('tads_ok'); } catch(eD2) {} setTimeout(function() { fin(true); }, 400); },
                                     onAdsNotFound: function() { try { _mtDiag('tads_not_found'); } catch(eD3) {} fin(false); }
                                 });
-                                if (ctrl && typeof ctrl.showAd === 'function') ctrl.showAd(); else fin(false);
-                            } catch(eInit) { try { _mtDiag('tads_err'); } catch(eD4) {} fin(false); }
+                                if (ctrl && typeof ctrl.showAd === 'function') {
+                                    /* 🛠 ৪৪শ রাউন্ড: showAd() রিজেক্ট হলে (যেমন "No ads to show" / "Too many
+                                       fullscreen ads in short time") unhandled-rejection হত — এখন ধরা হয় + কারণ-ম্যাপ */
+                                    try {
+                                        ctrl.showAd().catch(function(eSA) {
+                                            var _m = String((eSA && eSA.message) || eSA || '');
+                                            if (_m.indexOf('Too many') !== -1) { try { _mtDiag('tads_too_many'); } catch(eM) {} }
+                                            else if (_m.indexOf('No ads') !== -1) { try { _mtDiag('tads_no_fill'); } catch(eM) {} }
+                                        });
+                                    } catch(eSA2) { fin(false); }
+                                } else fin(false);
+                            } catch(eInit) {
+                                var _im = String((eInit && eInit.message) || eInit || '');
+                                try { _mtDiag(_im.indexOf('placement is required') !== -1 ? 'tads_no_placement' : 'tads_err'); } catch(eD4) {}
+                                fin(false);
+                            }
                             setTimeout(function() { fin(false); }, 180000);  /* 🛡 ৩-মিনিট সেফটি-ক্যাপ */
                         } catch(e) { try { resolve(false); } catch(e2) {} }
                     })();
@@ -10872,7 +10959,18 @@ async def web_ui(request: Request):
                             } catch(eAg) {
                                 /* reject-রেজাল্টে error:false = ইউজার স্কিপ/বন্ধ (অ্যাড দেখা দিয়েছিল); error:true/অন্য = এরর/অ্যাড আসেনি */
                                 const _skip = !!(eAg && typeof eAg === 'object' && eAg.error === false);
-                                try { _mtDiag(_skip ? 'adsgram_skip' : 'adsgram_err'); } catch(eD4) {}
+                                /* 🩺 ৪৪শ রাউন্ড: Adsgram-এর আসল-বার্তা থেকে কারণ-কোড — মালিক প্যানেলে
+                                   হুবহু দেখবেন কী ঠিক করতে হবে (যেমন Wrong referer = Block ID অন্য মিনি-অ্যাপে রেজিস্টার্ড) */
+                                var _agCode = 'adsgram_err';
+                                if (_skip) _agCode = 'adsgram_skip';
+                                else {
+                                    var _am = String((eAg && eAg.message) || eAg || '');
+                                    if (_am.indexOf('Wrong referer') !== -1 || _am.indexOf('not equal to') !== -1) _agCode = 'adsgram_wrong_referer';
+                                    else if (_am.indexOf('no ads to display') !== -1 || _am.indexOf('No ads') !== -1) _agCode = 'adsgram_no_fill';
+                                    else if (_am.indexOf('launch parameters') !== -1 || _am.indexOf('Telegram environment') !== -1) _agCode = 'adsgram_no_tg_env';
+                                    else if (_am.indexOf('session') !== -1) _agCode = 'adsgram_session';
+                                }
+                                try { _mtDiag(_agCode); } catch(eD4) {}
                                 /* 📣 ৪০শ রাউন্ড: এরর/নো-ফিল হলে ৫ মিনিট কুলডাউন — এই সময়টায় রোটেশন
                                    Adsgram বাদ দিয়ে মনিটেক/টিএস/ডায়রেক্ট চালায় (ইউজার-স্কিপে কুলডাউন নেই) */
                                 if (!_skip) _agMarkFail();
@@ -11039,6 +11137,11 @@ async def web_ui(request: Request):
                             resetAdModal();
                             adSkipMonetagRoll = true;
                             document.getElementById('adModal').style.display = 'flex';
+                            /* 🛠 ৪৪শ রাউন্ড (রোটেশন-ফিক্স): 'direct'-ও একটা অ্যাড-নেটওয়ার্ক — চলল সেটাও
+                               'শেষ দেখা অ্যাড' হিসেবে মার্ক হবে (আগে এই শাখায় _markPlayed ছিল না বলে
+                               সার্ভার-মেমরিতে 'direct' কখনো জমত না → পরের রাউন্ডেও direct আবার ১ম
+                               স্লটে এসে ডায়রেক্ট-গেট বারবার জিতত — ৪-নেটওয়ার্ক রোটেশন ভাঙা ছিল) */
+                            _markPlayed('direct');
                             return { net: 'direct', how: 'direct', gate_id: '' };
                         } else if (net === 'monetag') {
                             const how = await runMonetagRewarded('unlock_all', String(movieId || ''), adult);
@@ -13630,6 +13733,8 @@ async def list_movies(page: int = 1, q: str = "", uid: int = 0, cat: str = "Home
     pipeline = [
         {"$match": match_stage}, {"$sort": {"created_at": -1}},  # 🛠 নতুন-ডক-আগে: $first সর্বশেষ আপলোডের পুরো ক্যাটাগরি নেয় (নইলে পুরনো ডকের ১-ক্যাটাগরি দেখায়)
         {"$group": {"_id": "$title", "photo_id": {"$first": "$photo_id"}, "clicks": {"$sum": "$clicks"}, "views": {"$sum": "$views"}, "created_at": {"$max": "$created_at"}, "year": {"$first": "$year"}, "categories": {"$first": "$categories"}, "new_ep_at": {"$max": "$new_ep_at"}, "files": {"$push": {"id": {"$toString": "$_id"}, "quality": {"$ifNull": ["$quality", "Main"]}}}}},
+        # 😴 ৪৪শ রাউন্ড: ইনঅ্যাকটিভ (কম-ভিউ + গ্রেস পেরোনো) মুভি মিনি-অ্যাপের হোম/সার্চ/ক্যাটাগরি-ফিডে আসবে না
+        {"$match": _inactive_keep_match()},
         {"$sort": {"created_at": -1}}, {"$skip": (page - 1) * limit}, {"$limit": limit},
         {"$addFields": {"title": "$_id"}}  # <--- এই লাইনটি যোগ করা হয়েছে
     ]
@@ -13650,7 +13755,11 @@ async def list_movies(page: int = 1, q: str = "", uid: int = 0, cat: str = "Home
 async def get_random_movie():
     try:
         # ডাটাবেস থেকে র‍্যান্ডমলি ১টি মুভি আনা
-        movie = await db.movies.aggregate([{"$match": {"$nor": ADULT_MATCH_OR, "hidden": {"$ne": True}}}, {"$sample": {"size": 1}}]).to_list(1)
+        # 😴 ৪৪শ রাউন্ড: ইনঅ্যাকটিভ (কম-ভিউ + গ্রেস পেরোনো) মুভি র‍্যান্ডম-পিকেও আসবে না — মরা মুভি ইউজারের হাতে যাবে না
+        _rnd_cut = datetime.datetime.utcnow() - datetime.timedelta(days=INACTIVE_GRACE_DAYS)
+        movie = await db.movies.aggregate([{"$match": {"$nor": ADULT_MATCH_OR, "hidden": {"$ne": True},
+                                                              "$or": [{"views": {"$gte": INACTIVE_VIEW_THRESHOLD}}, {"created_at": {"$gte": _rnd_cut}}]}},
+                                                    {"$sample": {"size": 1}}]).to_list(1)
         if movie:
             m = movie[0]
             m["_id"] = str(m["_id"]) # ObjectId কে স্ট্রিং-এ কনভার্ট করা
